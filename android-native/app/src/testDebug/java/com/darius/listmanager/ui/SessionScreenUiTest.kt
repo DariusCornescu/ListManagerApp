@@ -18,9 +18,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import com.darius.listmanager.data.local.dao.SessionItemWithProduct
+import com.darius.listmanager.data.usecase.DistributorOrderSummary
+import com.darius.listmanager.data.usecase.PrePdfSummary
 import com.darius.listmanager.ui.components.AppTopBar
 import com.darius.listmanager.ui.components.ConfirmSheetContent
 import com.darius.listmanager.ui.screens.PdfsReadyContent
+import com.darius.listmanager.ui.screens.PrePdfCheckSheetContent
 import com.darius.listmanager.ui.screens.SessionContent
 import com.darius.listmanager.ui.screens.SessionFooter
 import com.darius.listmanager.ui.screens.sessionSubtitle
@@ -83,7 +86,7 @@ class SessionScreenUiTest {
                         onRecord = { records++ },
                         modifier = Modifier.weight(1f),
                     )
-                    if (state.items.isNotEmpty()) SessionFooter(generating, {})
+                    if (state.items.isNotEmpty()) SessionFooter(generating) {}
                 }
             }
         }
@@ -203,5 +206,51 @@ class SessionScreenUiTest {
 
         assertEquals(1, shares)
         assertEquals(1, dones)
+    }
+
+    @Test fun prePdfCheck_showsDistributorTotalsAndWarnings_beforeConfirming() {
+        var confirmed = 0
+        var resynced = 0
+        var dismissed = 0
+        val summary = PrePdfSummary(
+            sessionId = 10L,
+            distributors = listOf(
+                DistributorOrderSummary("Distribuitor A", 2, 3),
+                DistributorOrderSummary("Distribuitor B", 1, 3),
+            ),
+            totalItems = 3,
+            totalQuantity = 6,
+            needsReviewCount = 2,
+            unknownCount = 1,
+            pendingOpsCount = 1,
+            heldConflictsCount = 0,
+            syncWarning = "Ești offline — pot lipsi modificări făcute de colegi pe server.",
+        )
+
+        rule.setContent {
+            AppTheme(darkTheme = false) {
+                Surface(color = MaterialTheme.colorScheme.surface) {
+                    PrePdfCheckSheetContent(
+                        summary = summary,
+                        onConfirm = { confirmed++ },
+                        onResync = { resynced++ },
+                        onDismiss = { dismissed++ },
+                    )
+                }
+            }
+        }
+
+        rule.onNodeWithText("Verificare înainte de PDF").assertExists()
+        rule.onNodeWithText("Distribuitor A").assertExists()
+        rule.onNodeWithText("2 produse · 3 buc.").assertExists()
+        rule.onNodeWithText("Ai 2 produse în «De rezolvat» — nu vor apărea pe PDF.").assertExists()
+        rule.onNodeWithText("Ai 1 produs necunoscut — nu va apărea pe PDF.").assertExists()
+        rule.onNodeWithText("Reîncearcă").performClick()
+        rule.onNodeWithText("Generează oricum").performClick()
+        rule.onNodeWithText("Înapoi").performClick()
+
+        assertEquals(1, resynced)
+        assertEquals(1, confirmed)
+        assertEquals(1, dismissed)
     }
 }

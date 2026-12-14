@@ -98,6 +98,28 @@ class WorkspaceSessionResolverTest {
         assertEquals(WorkspaceSessionResolver.ResolveResult.Offline, result)
     }
 
+    @Test
+    fun queuedCompletionPreventsResolverFromReactivatingCompletedSession() = runBlocking {
+        database.sessionDao().insert(SessionEntity(id = 10, isActive = false, accountUserId = 0))
+        val data = OperationData.CompleteSession(sessionId = 10)
+        database.pendingOperationDao().insert(
+            PendingOperationEntity(
+                operationType = "COMPLETE_SESSION",
+                resourceType = "SESSION",
+                resourceId = 10,
+                operationData = Json.encodeToString<OperationData>(data),
+                status = "WAITING",
+                userId = 0,
+            )
+        )
+
+        val result = WorkspaceSessionResolver(database, api(), currentUserId = { 0L })
+            .resolve(Workspace.Personal)
+
+        assertEquals(WorkspaceSessionResolver.ResolveResult.Offline, result)
+        assertEquals(false, database.sessionDao().getById(10)?.isActive)
+    }
+
     private fun api(catalogAvailable: Boolean = true): ListManagerApi {
         val unused = Proxy.newProxyInstance(
             ListManagerApi::class.java.classLoader,

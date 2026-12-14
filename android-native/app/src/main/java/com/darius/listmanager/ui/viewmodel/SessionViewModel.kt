@@ -10,9 +10,13 @@ import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.local.dao.SessionItemWithProduct
 import com.darius.listmanager.data.repository.*
 import com.darius.listmanager.data.usecase.GeneratePdfsUseCase
+import com.darius.listmanager.data.usecase.PrePdfCheckResult
+import com.darius.listmanager.data.usecase.PrePdfSummary
+import com.darius.listmanager.data.usecase.PreparePrePdfCheckUseCase
 import com.darius.listmanager.data.workspace.SessionEvents
 import com.darius.listmanager.data.workspace.WorkspaceManager
 import com.darius.listmanager.data.workspace.WorkspaceSessionResolver
+import com.darius.listmanager.sync.SyncService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +30,8 @@ data class SessionUiState(
     val items: List<SessionItemWithProduct> = emptyList(),
     val isLoading: Boolean = true,
     val error: String? = null,
+    val isCheckingBeforePdf: Boolean = false,
+    val prePdfSummary: PrePdfSummary? = null,
     val isGeneratingPdfs: Boolean = false,
     val generatedPdfs: Map<String, File>? = null,
     val shareChooserPending: Boolean = false,
@@ -44,6 +50,15 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     private val generatePdfsUseCase = GeneratePdfsUseCase(sessionRepository, pdfRepository)
     private val workspaceManager = WorkspaceManager.getInstance(application)
     private val resolver = WorkspaceSessionResolver(database)
+    private val syncService = SyncService(application, database)
+    private val preparePrePdfCheckUseCase = PreparePrePdfCheckUseCase(
+        sessionRepository = sessionRepository,
+        needsReviewDao = database.needsReviewDao(),
+        unknownDao = database.unknownDao(),
+        pendingOperationDao = database.pendingOperationDao(),
+        syncPendingOperations = syncService::syncPendingOperations,
+        resolveWorkspace = resolver::resolve,
+    )
 
     private val _uiState = MutableStateFlow(SessionUiState())
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
@@ -142,51 +157,99 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun requestPrePdfCheck() {
+        viewModelScope.launch {
+            if (_uiState.value.isCheckingBeforePdf || _uiState.value.isGeneratingPdfs) return@launch
+            _uiState.value = _uiState.value.copy(isCheckingBeforePdf = true)
+            try {
+                val workspace = workspaceManager.currentWorkspace.value
+                when (val result = preparePrePdfCheckUseCase.execute(workspace, currentSessionId)) {
+                    PrePdfCheckResult.AccessLost -> {
+                        _uiState.value = _uiState.value.copy(
+                            isCheckingBeforePdf = false,
+                            prePdfSummary = null,
+                        )
+                        workspaceManager.fallbackToPersonal()
+                    }
+                    is PrePdfCheckResult.Ready -> {
+                        currentSessionId = result.summary.sessionId
+                        if (result.summary.totalItems == 0) {
+                            _uiState.value = _uiState.value.copy(
+                                isCheckingBeforePdf = false,
+                                prePdfSummary = null,
+                                message = "Lista nu mai are produse după sincronizare.",
+                            )
+                        } else {
+                            _uiState.value = _uiState.value.copy(
+                                isCheckingBeforePdf = false,
+                                prePdfSummary = result.summary,
+                            )
+                        }
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("SessionViewModel", "Error preparing pre-PDF check", e)
+                _uiState.value = _uiState.value.copy(
+                    isCheckingBeforePdf = false,
+                    message = "Nu am putut verifica sincronizarea înainte de PDF.",
+                )
+            }
+        }
+    }
+
+    fun dismissPrePdfCheck() {
+        _uiState.value = _uiState.value.copy(prePdfSummary = null)
+    }
+
     fun generatePdfs() {
         viewModelScope.launch {
-            currentSessionId?.let { sessionId ->
-                _uiState.value = _uiState.value.copy(isGeneratingPdfs = true)
-                Log.d("SessionViewModel", "Starting PDF generation for session $sessionId")
+            val sessionId = _uiState.value.prePdfSummary?.sessionId ?: currentSessionId ?: return@launch
+            _uiState.value = _uiState.value.copy(
+                prePdfSummary = null,
+                isGeneratingPdfs = true,
+            )
+            Log.d("SessionViewModel", "Starting PDF generation for session $sessionId")
 
-                val pdfs = try {
-                    generatePdfsUseCase.execute(sessionId)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // The list is still good, so it stays on screen.
-                    Log.e("SessionViewModel", "Error generating PDFs", e)
-                    _uiState.value = _uiState.value.copy(
-                        isGeneratingPdfs = false,
-                        message = "Nu am putut genera PDF-urile. Lista a rămas neschimbată.",
-                    )
-                    return@launch
-                }
-
-                Log.d("SessionViewModel", "Generated ${pdfs.size} PDFs")
-                pdfs.forEach { (distributor, file) ->
-                    Log.d("SessionViewModel", "  - $distributor: ${file.absolutePath}")
-                }
-
+            val pdfs = try {
+                generatePdfsUseCase.execute(sessionId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The list is still good, so it stays on screen.
+                Log.e("SessionViewModel", "Error generating PDFs", e)
                 _uiState.value = _uiState.value.copy(
                     isGeneratingPdfs = false,
-                    generatedPdfs = pdfs,
-                    shareChooserPending = true,
+                    message = "Nu am putut genera PDF-urile. Lista a rămas neschimbată.",
                 )
-                try {
-                    // Complete (don't clear): clearing would wipe the SHARED
-                    // team session for every member. Completing retires it;
-                    // the re-resolve below then creates a fresh session for
-                    // the whole workspace.
-                    sessionRepository.completeSessionWriteThrough(sessionId)
-                    refresh()
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.e("SessionViewModel", "PDFs generated, but the session did not complete", e)
-                    _uiState.value = _uiState.value.copy(
-                        message = "PDF-urile sunt gata, dar lista nu s-a putut încheia. Verifică sincronizarea.",
-                    )
-                }
+                return@launch
+            }
+
+            Log.d("SessionViewModel", "Generated ${pdfs.size} PDFs")
+            pdfs.forEach { (distributor, file) ->
+                Log.d("SessionViewModel", "  - $distributor: ${file.absolutePath}")
+            }
+
+            _uiState.value = _uiState.value.copy(
+                isGeneratingPdfs = false,
+                generatedPdfs = pdfs,
+                shareChooserPending = true,
+            )
+            try {
+                // Complete (don't clear): clearing would wipe the SHARED
+                // team session for every member. Completing retires it;
+                // the re-resolve below then creates a fresh session for
+                // the whole workspace.
+                sessionRepository.completeSessionWriteThrough(sessionId)
+                refresh()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("SessionViewModel", "PDFs generated, but the session did not complete", e)
+                _uiState.value = _uiState.value.copy(
+                    message = "PDF-urile sunt gata, dar lista nu s-a putut încheia. Verifică sincronizarea.",
+                )
             }
         }
     }

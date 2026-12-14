@@ -5,7 +5,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -18,15 +20,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.darius.listmanager.data.local.dao.SessionItemWithProduct
+import com.darius.listmanager.data.usecase.PrePdfSummary
 import com.darius.listmanager.ui.components.AppEmptyState
 import com.darius.listmanager.ui.components.AppIconButton
 import com.darius.listmanager.ui.components.AppPrimaryButton
 import com.darius.listmanager.ui.components.AppSecondaryButton
 import com.darius.listmanager.ui.components.AppTopBar
+import com.darius.listmanager.ui.components.BannerTone
 import com.darius.listmanager.ui.components.ConfirmSheet
 import com.darius.listmanager.ui.components.SaveStateChip
 import com.darius.listmanager.ui.components.SessionItemRow
+import com.darius.listmanager.ui.components.SheetBody
 import com.darius.listmanager.ui.components.SkeletonRows
+import com.darius.listmanager.ui.components.StatusBanner
 import com.darius.listmanager.ui.theme.Motion
 import com.darius.listmanager.ui.viewmodel.SessionUiState
 import com.darius.listmanager.ui.viewmodel.SessionViewModel
@@ -94,7 +100,11 @@ fun SessionScreen(
         },
         bottomBar = {
             if (uiState.items.isNotEmpty()) {
-                SessionFooter(uiState.isGeneratingPdfs, viewModel::generatePdfs)
+                SessionFooter(
+                    isGenerating = uiState.isGeneratingPdfs,
+                    isChecking = uiState.isCheckingBeforePdf,
+                    onGenerate = viewModel::requestPrePdfCheck,
+                )
             }
         },
     ) { padding ->
@@ -105,6 +115,15 @@ fun SessionScreen(
             onRetry = viewModel::refresh,
             onRecord = onBack,
             modifier = Modifier.padding(padding),
+        )
+    }
+
+    uiState.prePdfSummary?.let { summary ->
+        PrePdfCheckSheet(
+            summary = summary,
+            onConfirm = viewModel::generatePdfs,
+            onResync = viewModel::requestPrePdfCheck,
+            onDismiss = viewModel::dismissPrePdfCheck,
         )
     }
 
@@ -215,7 +234,11 @@ private fun DistributorHeading(name: String, count: Int, modifier: Modifier = Mo
 }
 
 @Composable
-internal fun SessionFooter(isGenerating: Boolean, onGenerate: () -> Unit) {
+internal fun SessionFooter(
+    isGenerating: Boolean,
+    isChecking: Boolean = false,
+    onGenerate: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     Column {
         HorizontalDivider(color = scheme.outline)
@@ -223,13 +246,149 @@ internal fun SessionFooter(isGenerating: Boolean, onGenerate: () -> Unit) {
             AppPrimaryButton(
                 text = "Generează PDF-uri",
                 onClick = onGenerate,
-                loading = isGenerating,
-                loadingText = "Se generează…",
+                loading = isChecking || isGenerating,
+                loadingText = if (isChecking) "Se verifică…" else "Se generează…",
                 modifier = Modifier
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             )
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PrePdfCheckSheet(
+    summary: PrePdfSummary,
+    onConfirm: () -> Unit,
+    onResync: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        PrePdfCheckSheetContent(
+            summary = summary,
+            onConfirm = onConfirm,
+            onResync = onResync,
+            onDismiss = onDismiss,
+        )
+    }
+}
+
+@Composable
+internal fun PrePdfCheckSheetContent(
+    summary: PrePdfSummary,
+    onConfirm: () -> Unit,
+    onResync: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val distributorLabel = if (summary.distributors.size == 1) "1 distribuitor" else "${summary.distributors.size} distribuitori"
+    val productLabel = if (summary.totalItems == 1) "1 produs" else "${summary.totalItems} produse"
+
+    SheetBody(modifier = Modifier.verticalScroll(rememberScrollState())) {
+        Text(
+            "Verificare înainte de PDF",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        Text(
+            "$distributorLabel · $productLabel (${summary.totalQuantity} buc.). După generare, lista curentă se încheie.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+        )
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(bottom = 14.dp),
+        ) {
+            summary.syncWarning?.let { warning ->
+                StatusBanner(
+                    text = warning,
+                    tone = BannerTone.Error,
+                    actionLabel = "Reîncearcă",
+                    onAction = onResync,
+                )
+            }
+            if (summary.heldConflictsCount > 0) {
+                StatusBanner(
+                    text = if (summary.heldConflictsCount == 1) {
+                        "Ai 1 modificare blocată la sincronizare (conflict) — rezolv-o din chip-ul de salvare."
+                    } else {
+                        "Ai ${summary.heldConflictsCount} modificări blocate la sincronizare — rezolvă-le din chip-ul de salvare."
+                    },
+                    tone = BannerTone.Error,
+                )
+            } else if (summary.pendingOpsCount > 0) {
+                StatusBanner(
+                    text = if (summary.pendingOpsCount == 1) {
+                        "1 modificare nu a ajuns încă pe server."
+                    } else {
+                        "${summary.pendingOpsCount} modificări nu au ajuns încă pe server."
+                    },
+                    tone = BannerTone.Error,
+                    actionLabel = "Sincronizează",
+                    onAction = onResync,
+                )
+            }
+            if (summary.needsReviewCount > 0) {
+                StatusBanner(
+                    text = if (summary.needsReviewCount == 1) {
+                        "Ai 1 produs în «De rezolvat» — nu va apărea pe PDF."
+                    } else {
+                        "Ai ${summary.needsReviewCount} produse în «De rezolvat» — nu vor apărea pe PDF."
+                    },
+                    tone = BannerTone.Info,
+                )
+            }
+            if (summary.unknownCount > 0) {
+                StatusBanner(
+                    text = if (summary.unknownCount == 1) {
+                        "Ai 1 produs necunoscut — nu va apărea pe PDF."
+                    } else {
+                        "Ai ${summary.unknownCount} produse necunoscute — nu vor apărea pe PDF."
+                    },
+                    tone = BannerTone.Info,
+                )
+            }
+        }
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 16.dp),
+        ) {
+            summary.distributors.forEach { dist ->
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        dist.distributorName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val countText = if (dist.itemCount == 1) "1 produs" else "${dist.itemCount} produse"
+                    Text(
+                        "$countText · ${dist.totalQuantity} buc.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        AppPrimaryButton(
+            text = if (summary.hasWarnings) "Generează oricum" else "Generează și încheie lista",
+            onClick = onConfirm,
+        )
+        Spacer(Modifier.height(6.dp))
+        AppSecondaryButton("Înapoi", onDismiss)
     }
 }
 
