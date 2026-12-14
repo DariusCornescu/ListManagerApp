@@ -38,10 +38,22 @@ internal class SessionPromotion(private val database: AppDatabase) {
                     } else {
                         SessionEntity.TEAM_SHARED_ACCOUNT_ID
                     },
-                    clientUuid = dto.client_uuid ?: local.clientUuid,
+                    clientUuid = dto.client_uuid,
                 )
             )
-            items.moveToSession(localSessionId, dto.id)
+            // When an offline team session joins an already-active server session,
+            // both sessions may already hold rows for the same product. Merge
+            // overlapping products instead of failing on the unique (sessionId, productId) index.
+            val targetByProduct = items.getItems(dto.id).associateBy { it.productId }
+            for (localItem in items.getItems(localSessionId)) {
+                val existingTarget = targetByProduct[localItem.productId]
+                if (existingTarget != null) {
+                    items.update(existingTarget.copy(quantity = existingTarget.quantity + localItem.quantity))
+                    items.deleteById(localItem.id)
+                } else {
+                    items.update(localItem.copy(sessionId = dto.id))
+                }
+            }
         } else if (sessions.getById(dto.id) == null) {
             sessions.upsert(
                 SessionEntity(

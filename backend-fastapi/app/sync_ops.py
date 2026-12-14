@@ -38,6 +38,18 @@ def lock_session(db, session_id: int):
     )
 
 
+def lock_team(db, team_id: int):
+    """Lock one team row to serialize active-session creation for that team."""
+    limit_lock_wait(db)
+    return (
+        db.query(models.Team)
+        .filter(models.Team.id == team_id)
+        .populate_existing()
+        .with_for_update()
+        .one_or_none()
+    )
+
+
 def next_seq(db, session_id: int) -> int:
     """Atomically reserve and return the next per-session sequence."""
     next_value = db.execute(

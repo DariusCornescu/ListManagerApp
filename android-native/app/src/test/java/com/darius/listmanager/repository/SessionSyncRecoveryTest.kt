@@ -411,4 +411,67 @@ class SessionSyncRecoveryTest {
         assertNotNull(db.productDao().getById(7))
     }
 
+    @Test fun offlineTeamSession_joiningExistingServerSession_mergesOverlappingItems() = runBlocking {
+        db.sessionDao().deleteById(10)
+        // Server already has active team session 42 with product 7 cached locally (qty 5).
+        db.sessionDao().insert(
+            SessionEntity(
+                id = 42,
+                name = "Team Live List",
+                isActive = false, // stale locally before offline dictation
+                teamId = 9,
+                accountUserId = SessionEntity.TEAM_SHARED_ACCOUNT_ID,
+            )
+        )
+        db.sessionItemDao().insert(SessionItemEntity(id = 900, sessionId = 42, productId = 7, quantity = 5, version = 2))
+
+        val localRepository = repo(api())
+        val local = localRepository.getOrCreateActiveSession(teamId = 9)
+        assertTrue(local.id < 0)
+        localRepository.addOrIncrementItem(local.id, 7, 3)
+
+        val addSessionIds = mutableListOf<Long>()
+        val remote = api(
+            createSession = {
+                // Server returns teammate's already-active session 42 instead of retiring it.
+                Response.success(
+                    GlobalSessionDTO(
+                        id = 42,
+                        name = "Team Live List",
+                        is_active = true,
+                        created_at = "2026-09-13T00:00:00",
+                        completed_at = null,
+                        version = 1,
+                        owner_user_id = null,
+                        team_id = 9,
+                        client_uuid = null,
+                    )
+                )
+            },
+            addWithSession = { sessionId, request ->
+                addSessionIds += sessionId
+                Response.success(
+                    GlobalSessionItemDTO(
+                        id = 900,
+                        session_id = sessionId,
+                        product_id = request.product_id,
+                        quantity = 5 + request.quantity,
+                        version = 3,
+                        created_at = "2026-09-13T00:00:00",
+                        updated_at = "2026-09-13T00:00:00",
+                        product_name = "Product",
+                        distributor_name = "Supplier",
+                    )
+                )
+            },
+        )
+
+        assertTrue(worker(remote).syncPendingOperations() is SyncResult.Success)
+        assertEquals(listOf(42L), addSessionIds)
+        assertNull(db.sessionDao().getById(local.id))
+        assertEquals(true, db.sessionDao().getById(42)?.isActive)
+        assertEquals(8, db.sessionItemDao().getItem(42, 7)?.quantity)
+        assertTrue(db.pendingOperationDao().getUnfinishedForUser(0).isEmpty())
+    }
+
 }
