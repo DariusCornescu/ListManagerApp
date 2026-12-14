@@ -146,12 +146,26 @@ class ImportRowErrorDTO(BaseModel):
     reason: str
 
 
+class ImportChangeDTO(BaseModel):
+    line: int
+    action: Literal["new", "updated"]
+    distributor: str
+    product_name: str
+    changed_fields: list[str] = Field(default_factory=list)
+    old_aliases: Optional[str] = None
+    new_aliases: Optional[str] = None
+    old_price: Optional[Decimal] = None
+    new_price: Optional[Decimal] = None
+
+
 class ImportResultDTO(BaseModel):
     new: int
     updated: int
     unchanged: int
     committed: bool
     errors: list[ImportRowErrorDTO]
+    changes: list[ImportChangeDTO] = Field(default_factory=list)
+    changes_truncated: bool = False
 
 
 # ===== Crash Reporting Schemas =====

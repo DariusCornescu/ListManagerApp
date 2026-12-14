@@ -98,3 +98,43 @@ def test_crlf_line_endings():
     parsed = parse_catalog_csv("distributor,product_name\r\nMetro,Milk\r\n")
     assert parsed.header_error is None
     assert parsed.rows[0].product_name == "Milk"
+
+
+def test_comma_decimal_and_explicit_thousands_prices():
+    csv_text = (
+        "distributor,product_name,price\n"
+        'Metro,Paine,"8,50"\n'
+        'Metro,Lapte,"12,5"\n'
+        'Metro,Surub,"0,125"\n'
+        'Metro,Centrala,"1.234,50"\n'
+        'Metro,Pompa,"1,234.50"\n'
+        'Metro,Utilaj,"1,234,567"\n'
+    )
+    parsed = parse_catalog_csv(csv_text)
+    assert parsed.errors == []
+    assert [r.price for r in parsed.rows] == [
+        Decimal("8.50"),
+        Decimal("12.50"),
+        Decimal("0.12"),
+        Decimal("1234.50"),
+        Decimal("1234.50"),
+        Decimal("1234567.00"),
+    ]
+
+
+def test_ambiguous_thousands_price_is_rejected_not_silently_truncated():
+    csv_text = (
+        "distributor,product_name,price\n"
+        'Metro,Centrala,"1,234"\n'
+        'Metro,Boiler,"1.234"\n'
+    )
+    parsed = parse_catalog_csv(csv_text)
+    assert parsed.rows == []
+    assert len(parsed.errors) == 2
+    assert "ambiguous price '1,234'" in parsed.errors[0].reason
+    assert "ambiguous price '1.234'" in parsed.errors[1].reason
+
+
+def test_columns_set_records_present_headers():
+    parsed = parse_catalog_csv("distributor,product_name,price\nMetro,Milk,5.00\n")
+    assert parsed.columns == frozenset({"distributor", "product_name", "price"})

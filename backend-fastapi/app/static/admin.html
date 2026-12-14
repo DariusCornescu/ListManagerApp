@@ -1239,6 +1239,26 @@
     function renderImportSummary(b, done) {
       const out = clear($("preview"));
       out.appendChild(el("div", { text: `${done ? "importat" : "previzualizare"} · noi ${b.new} · actualizate ${b.updated} · neschimbate ${b.unchanged}` }));
+      if (b.changes && b.changes.length) {
+        const list = el("ul", { style: "margin:8px 0 0;padding-left:18px;max-height:220px;overflow:auto" });
+        for (const c of b.changes) {
+          const details = [];
+          if (c.action === "new") {
+            if (c.new_price !== null && c.new_price !== undefined) details.push(`preț ${c.new_price}`);
+            if (c.new_aliases) details.push(`aliasuri "${c.new_aliases}"`);
+          } else {
+            if (c.changed_fields.includes("price")) details.push(`preț ${c.old_price ?? "—"} → ${c.new_price ?? "—"}`);
+            if (c.changed_fields.includes("aliases")) details.push(`aliasuri "${c.old_aliases ?? "—"}" → "${c.new_aliases ?? "—"}"`);
+          }
+          const tag = c.action === "new" ? "+" : "~";
+          const suffix = details.length ? ` (${details.join(", ")})` : "";
+          list.appendChild(el("li", { text: `${tag} [${c.distributor}] ${c.product_name}${suffix}` }));
+        }
+        out.appendChild(list);
+        if (b.changes_truncated) {
+          out.appendChild(el("div", { class: "muted", style: "margin-top:4px", text: "Se afișează primele 50 de modificări." }));
+        }
+      }
       if (b.errors.length) {
         out.appendChild(el("div", { style: "color:var(--bad);margin-top:6px", text: `${b.errors.length} rânduri sărite: ` +
           b.errors.map(e => `rândul ${e.line}: ${e.reason}`).join("; ") }));
