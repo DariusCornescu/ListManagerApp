@@ -5,6 +5,32 @@ Newest entries on top.
 
 ---
 
+## 2026-12-14 - Linear backlog sync + P1 data-loss protections (fix/p1-data-loss-protections)
+
+Based on `origin/development` at `64bfb7b`.
+
+**Changed**
+- Linear (`ex-dario` / `List-Manager App`): published project document *ONNX Research & Application Improvement Roadmap (2026-12)*, created prioritized issues `EX-174`–`EX-195` across existing milestones (`T1`–`T4`, `Experiments`, `Roadmap — parked`), and added linked research notes on `EX-38` and `EX-19`.
+- **EX-175** (`e71f8c8`): `CrashLoopGuard.onAppStart()` now checks SQLite integrity and clears only re-syncable cache tables (`product_embeddings`, server-mirrored `sessions`/`session_items`, unreferenced `products`/`distributors`, and `catalog_sync` ETags) while preserving `pending_operations`, `unknown_products`, `needs_review`, `inventory_items`, and offline negative-id sessions; falls back to `deleteDatabase` only when SQLite itself is corrupt. Excluded `sync_prefs.xml` and `crash_loop_guard.xml` in `backup_rules.xml` and `data_extraction_rules.xml`, and made `SyncService` reset unreadable encrypted prefs instead of crash-looping.
+- **EX-177** (`75d8fcf`): `services/catalog_import.py` now records present CSV headers so omitted `aliases` / `price` columns preserve existing product values on upsert; added strict `_parse_price` supporting Romanian/English decimals and explicit thousands (`1.234,50`, `1,234.50`) while rejecting ambiguous single-separator 3-digit groups (`1,234`, `1.234`) instead of truncating them to `1.23`. Added backwards-compatible `changes` / `changes_truncated` preview to `ImportResultDTO` and rendered field diffs in `admin.html`.
+- **EX-176** (`ce0ed31`): `POST /api/session/create` with `team_id` now locks the team row (`sync_ops.lock_team`) and returns any existing active team session instead of retiring the team's live list. Updated `SessionPromotion.kt` on Android to merge overlapping `(sessionId, productId)` rows safely when an offline team session joins an already-active server session.
+- **EX-174** (`ad74506`): added `PreparePrePdfCheckUseCase` and a pre-PDF verification bottom sheet in `SessionScreen` / `SessionViewModel` that pushes queued ops, pulls remote updates, shows totals per distributor, and warns on sync failures, conflicts, `Needs Review`, and `Unknown` items before generating PDFs and closing the session. Updated `WorkspaceSessionResolver` so a queued `COMPLETE_SESSION` prevents `refresh()` from reactivating the completed session locally.
+
+**Checked**
+- Backend (`pytest` with local basetemp): `457 passed, 13 skipped` (PostgreSQL-only suites skipped locally; `test_migrations.py` and `test_logging.py` green).
+- Android (`.\gradlew testDebugUnitTest`): `493 run, 0 failed, 0 errors, 4 skipped` (59 suites).
+- Android (`.\gradlew lintPreview`): 0 new lint errors in changed files (only existing local `local.properties` `PropertyEscape` on Windows).
+
+**Next**
+- Push `fix/p1-data-loss-protections`, open a PR to `development`, and verify on a real device (including two-phone team check for `EX-176` and pre-PDF check for `EX-174`).
+- Continue in recommended order: `EX-178` (stop microphone on `ON_STOP` + bounded recognizer retries), `EX-180` (match-quality telemetry), `EX-181` (learn aliases from Review), `EX-182` (voice matching fixes), then `EX-183` (ONNX integration fixes).
+
+**Open questions**
+- Confirm privacy policy for collecting real Review choices toward the 100–200 dictation corpus (`EX-19`).
+- Confirm whether per-distributor PDFs go to suppliers or serve as internal pick lists (`EX-192`), and whether open registration should stay enabled (`EX-186`).
+
+---
+
 ## 2026-11-16 - Docs: root README with current UI images (docs/root-readme)
 
 Based on `origin/development` at `609c502`.
