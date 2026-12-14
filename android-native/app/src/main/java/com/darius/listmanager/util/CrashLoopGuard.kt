@@ -1,6 +1,8 @@
 package com.darius.listmanager.util
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -40,9 +42,13 @@ object CrashLoopPolicy {
 
 /**
  * Startup self-healing: if the app crashed [CrashLoopPolicy.HEAL_THRESHOLD]
- * times in a row right after starting, the next launch deletes the local Room
- * cache (catalog/session re-sync from the server) so the phone doesn't stay
- * stuck in a crash loop. Login and pending crash reports are preserved.
+ * times in a row right after starting, the next launch clears re-syncable Room
+ * cache tables (catalog, embeddings, server-mirrored sessions/items) while
+ * preserving unsent local work (`pending_operations`, `unknown_products`,
+ * `needs_review`, `inventory_items`, and offline negative-id sessions). Only
+ * when the SQLite file itself is unreadable or fails integrity checks does it
+ * fall back to deleting the database file. Login and pending crash reports are
+ * preserved.
  *
  * The streak is broken two ways so isolated incidents never add up to a wipe:
  * the counter resets once a session survives [CrashLoopPolicy.RAPID_WINDOW_MS],
@@ -53,6 +59,7 @@ object CrashLoopGuard {
 
     private const val TAG = "CrashLoopGuard"
     private const val PREFS = "crash_loop_guard"
+    private const val CATALOG_ETAG_PREFS = "catalog_sync"
     private const val KEY_COUNT = "rapid_crash_count"
     private const val KEY_LAST_CRASH_AT = "last_crash_at"
     private const val DB_NAME = "list_manager_db"
@@ -86,12 +93,89 @@ object CrashLoopGuard {
 
         Log.w(TAG, "$count rapid crashes in a row — clearing local cache to recover")
         try {
-            context.deleteDatabase(DB_NAME)
+            healLocalCache(appContext)
         } catch (e: Exception) {
             Log.e(TAG, "Self-heal failed: ${e.message}", e)
         }
         prefs.edit().putInt(KEY_COUNT, 0).remove(KEY_LAST_CRASH_AT).commit()
         return true
+    }
+
+    /**
+     * Clears only re-syncable cache tables so unsent work survives recovery.
+     * Falls back to deleting the DB file only if SQLite itself is corrupt.
+     */
+    internal fun healLocalCache(context: Context) {
+        // Drop cached catalog ETags so the next sync fetches a fresh catalog.
+        context.getSharedPreferences(CATALOG_ETAG_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+
+        val dbFile = context.getDatabasePath(DB_NAME)
+        if (!dbFile.exists()) return
+
+        var db: SQLiteDatabase? = null
+        try {
+            db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE)
+            val integrityOk = db.rawQuery("PRAGMA quick_check", null).use { cursor ->
+                cursor.moveToFirst() && cursor.count == 1 && cursor.getString(0).equals("ok", ignoreCase = true)
+            }
+            if (!integrityOk) {
+                throw SQLiteException("SQLite quick_check failed")
+            }
+
+            val tables = mutableSetOf<String>()
+            db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    tables += cursor.getString(0)
+                }
+            }
+
+            db.beginTransaction()
+            try {
+                if ("product_embeddings" in tables) {
+                    db.execSQL("DELETE FROM product_embeddings")
+                }
+                if ("session_items" in tables) {
+                    db.execSQL("DELETE FROM session_items WHERE sessionId > 0")
+                }
+                if ("sessions" in tables) {
+                    db.execSQL("DELETE FROM sessions WHERE id > 0")
+                }
+                if ("products" in tables) {
+                    if ("session_items" in tables) {
+                        db.execSQL(
+                            "DELETE FROM products WHERE id NOT IN (SELECT DISTINCT productId FROM session_items)"
+                        )
+                    } else {
+                        db.execSQL("DELETE FROM products")
+                    }
+                }
+                if ("distributors" in tables) {
+                    if ("products" in tables) {
+                        db.execSQL(
+                            "DELETE FROM distributors WHERE id NOT IN (SELECT DISTINCT distributorId FROM products)"
+                        )
+                    } else {
+                        db.execSQL("DELETE FROM distributors")
+                    }
+                }
+                if ("products_fts" in tables) {
+                    db.execSQL("INSERT INTO products_fts(products_fts) VALUES('rebuild')")
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Selective cache heal failed (${e.javaClass.simpleName}); deleting corrupt DB", e)
+            runCatching { db?.close() }
+            db = null
+            context.deleteDatabase(DB_NAME)
+        } finally {
+            runCatching { db?.close() }
+        }
     }
 
     /** Called from the crash handler; synchronous commit — the process is dying. */

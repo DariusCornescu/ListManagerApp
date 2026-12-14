@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-
+    <!-- EncryptedSharedPreferences cannot be decrypted after restore without the original Keystore key. -->
+    <exclude domain="sharedpref" path="sync_prefs.xml" />
+    <exclude domain="sharedpref" path="crash_loop_guard.xml" />
 </full-backup-content>
