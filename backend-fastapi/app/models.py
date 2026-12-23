@@ -234,6 +234,31 @@ class CrashReport(Base):
     created_at = Column(DateTime, default=func.now(), index=True)
 
 
+class MatchMetricBatch(Base):
+    """Voice-matching quality counters sent by one phone for one stretch of use.
+
+    Counts only: no transcript, product name or user is stored. Rows older than
+    MATCH_METRICS_RETENTION_DAYS are deleted (see app/match_metrics_retention.py).
+    """
+
+    __tablename__ = "match_metric_batches"
+
+    id = Column(Integer, primary_key=True, index=True)
+    # Chosen by the phone, so a retried upload is counted once.
+    batch_id = Column(String(36), nullable=False, unique=True, index=True)
+    app_version = Column(String(50), nullable=True)
+    auto_add = Column(Integer, nullable=False, default=0)
+    auto_add_undo = Column(Integer, nullable=False, default=0)
+    review_shown = Column(Integer, nullable=False, default=0)
+    review_selected_first = Column(Integer, nullable=False, default=0)
+    review_selected_second = Column(Integer, nullable=False, default=0)
+    review_selected_third = Column(Integer, nullable=False, default=0)
+    review_selected_other = Column(Integer, nullable=False, default=0)
+    review_dismissed = Column(Integer, nullable=False, default=0)
+    unknown_count = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, nullable=False, default=func.now(), index=True)
+
+
 class Inventory(Base):
     """The one shared stock-taking list of a person or a team (EX-44)."""
 

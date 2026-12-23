@@ -47,6 +47,8 @@ EXPECTED_HTTP_ROUTES = {
     ("DELETE", "/api/session/items/{item_id}"),
     ("GET", "/api/stats"),
     ("GET", "/api/presence"),
+    ("POST", "/api/match-metrics"),
+    ("GET", "/api/admin/match-metrics"),
     ("POST", "/api/crashes"),
     ("GET", "/api/admin/crashes"),
     ("GET", "/api/admin/crashes/groups"),

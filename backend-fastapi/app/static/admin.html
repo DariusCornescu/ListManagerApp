@@ -254,7 +254,8 @@
       <a href="#activitate" data-section="activitate">Activitate<kbd>5</kbd></a>
       <a href="#comenzi" data-section="comenzi">Comenzi<kbd>6</kbd></a>
       <a href="#erori" data-section="erori">Erori<span class="count hidden" id="errorCount" title="Rapoarte în ultimele 7 zile"></span><kbd id="errorKbd">7</kbd></a>
-      <div class="foot">1–7 secțiuni · / caută<br />Zilele sunt în UTC</div>
+      <a href="#potrivire" data-section="potrivire">Potrivire vocală<kbd>8</kbd></a>
+      <div class="foot">1–8 secțiuni · / caută<br />Zilele sunt în UTC</div>
     </nav>
 
     <main>
@@ -485,6 +486,17 @@
           </div>
         </div>
       </section>
+
+      <!-- ===== Potrivire vocală ===== -->
+      <section data-section="potrivire" hidden>
+        <div class="head">
+          <h1>Potrivire vocală</h1>
+          <div class="seg" data-period></div>
+          <button class="btn" type="button" data-refresh="potrivire">⟳ Reîncarcă</button>
+          <div class="sub">Telefoanele trimit doar numărători: nu se păstrează ce s-a spus și nici numele produselor.</div>
+        </div>
+        <div id="matchKpis" class="kpis"></div>
+      </section>
     </main>
   </div>
 
@@ -513,10 +525,11 @@
   <script>
     // Every value from the server is shown with textContent: crash reports
     // arrive without sign-in, and this page holds an admin token.
-    const SECTIONS = ["panou", "produse", "utilizatori", "echipe", "activitate", "comenzi", "erori"];
+    const SECTIONS = ["panou", "produse", "utilizatori", "echipe", "activitate", "comenzi", "erori", "potrivire"];
     const TITLES = {
       panou: "Panou", produse: "Produse și distribuitori", utilizatori: "Utilizatori",
       echipe: "Echipe", activitate: "Activitate", comenzi: "Comenzi", erori: "Erori",
+      potrivire: "Potrivire vocală",
     };
     const PERIODS = [7, 30, 90];
     const CATALOG_PAGE_SIZE = 50;
@@ -795,6 +808,7 @@
       activitate: loadActivity,
       comenzi: loadOrders,
       erori: loadCrashes,
+      potrivire: loadMatching,
     };
 
     function currentSection() {
@@ -1658,6 +1672,35 @@
     }
     sortRenderers.crashes = renderCrashes;
 
+    // ----- Potrivire vocală -----
+    let matchRequest = 0;
+
+    function rate(part, whole) {
+      return whole ? (part / whole).toLocaleString("ro-RO", { style: "percent", maximumFractionDigits: 1 }) : "—";
+    }
+
+    async function loadMatching() {
+      const request = ++matchRequest;
+      loadingInto($("matchKpis"));
+      let report;
+      try { report = await apiGet("/api/admin/match-metrics?days=" + period); }
+      catch (e) { if (request === matchRequest) failInto($("matchKpis")); return; }
+      if (request !== matchRequest) return;
+      const t = report.totals, daily = report.daily;
+      const picked = t.review_selected_first + t.review_selected_second + t.review_selected_third + t.review_selected_other;
+      clear($("matchKpis")).append(
+        kpi("Adăugări automate anulate", rate(t.auto_add_undo, t.auto_add),
+          t.auto_add ? `${num(t.auto_add_undo)} din ${num(t.auto_add)}` : "nicio adăugare automată"),
+        kpi("Prima sugestie aleasă", rate(t.review_selected_first, t.review_shown),
+          t.review_shown ? `${num(t.review_selected_first)} din ${num(t.review_shown)} afișări` : "nicio verificare"),
+        kpi("Adăugări automate", t.auto_add, "", series(daily, "auto_add")),
+        kpi("Verificări afișate", t.review_shown, `${num(picked)} alese · ${num(t.review_dismissed)} respinse`, series(daily, "review_shown")),
+        kpi("Alte alegeri", picked - t.review_selected_first,
+          `a doua ${num(t.review_selected_second)} · a treia ${num(t.review_selected_third)} · alta ${num(t.review_selected_other)}`),
+        kpi("Nerecunoscute", t.unknown_count, "", series(daily, "unknown_count")),
+      );
+    }
+
     // ----- wiring -----
     $("loginForm").addEventListener("submit", login);
     $("logoutBtn").addEventListener("click", logout);
@@ -1692,12 +1735,12 @@
     $("orderNext").addEventListener("click", () => changeOrderPage(1));
     window.addEventListener("hashchange", route);
 
-    // Keyboard: 1–7 jump to a section, "/" focuses the section's search.
+    // Keyboard: 1–8 jump to a section, "/" focuses the section's search.
     document.addEventListener("keydown", e => {
       if (!me || e.ctrlKey || e.metaKey || e.altKey) return;
       const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
       if (typing || $("dlg").open || $("drawer").open) return;
-      if (e.key >= "1" && e.key <= "7") { location.hash = "#" + SECTIONS[Number(e.key) - 1]; }
+      if (e.key >= "1" && e.key <= "8") { location.hash = "#" + SECTIONS[Number(e.key) - 1]; }
       else if (e.key === "/") {
         const search = document.querySelector(`section[data-section="${currentSection()}"] [data-search]`);
         if (search) { e.preventDefault(); search.focus(); }

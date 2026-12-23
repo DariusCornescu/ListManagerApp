@@ -2,6 +2,7 @@ from decimal import Decimal
 from pydantic import BaseModel, EmailStr, ConfigDict, Field
 from typing import Literal, Optional
 from datetime import datetime
+from uuid import UUID
 
 # Match PostgreSQL INTEGER and Android's signed 32-bit quantity/version fields.
 SESSION_INT_MAX = 2**31 - 1
@@ -341,3 +342,61 @@ class InventoryDTO(BaseModel):
     items: list[InventoryItemDTO]
 
     model_config = ConfigDict(from_attributes=True)
+
+# ===== Match Quality Metrics Schemas =====
+MATCH_COUNTER_MAX = 10_000
+
+
+def _match_counter():
+    return Field(default=0, ge=0, le=MATCH_COUNTER_MAX, strict=True)
+
+
+class MatchCounters(BaseModel):
+    auto_add: int = _match_counter()
+    auto_add_undo: int = _match_counter()
+    review_shown: int = _match_counter()
+    review_selected_first: int = _match_counter()
+    review_selected_second: int = _match_counter()
+    review_selected_third: int = _match_counter()
+    review_selected_other: int = _match_counter()
+    review_dismissed: int = _match_counter()
+    unknown_count: int = _match_counter()
+
+
+class MatchMetricsCreate(MatchCounters):
+    """Unknown fields are rejected, so no transcript or product name can ride along."""
+    model_config = ConfigDict(extra="forbid")
+
+    batch_id: UUID
+    # A version string, not free text: no spaces.
+    app_version: Optional[str] = Field(default=None, max_length=50, pattern=r"^[0-9A-Za-z._+-]*$")
+
+
+class MatchMetricsReceipt(BaseModel):
+    batch_id: str
+    # True when this batch had already been counted.
+    duplicate: bool
+
+
+class MatchTotalsDTO(BaseModel):
+    """Sums over many batches, so without the per-batch cap."""
+    batches: int = 0
+    auto_add: int = 0
+    auto_add_undo: int = 0
+    review_shown: int = 0
+    review_selected_first: int = 0
+    review_selected_second: int = 0
+    review_selected_third: int = 0
+    review_selected_other: int = 0
+    review_dismissed: int = 0
+    unknown_count: int = 0
+
+
+class MatchDayDTO(MatchTotalsDTO):
+    date: str  # ISO YYYY-MM-DD, UTC
+
+
+class MatchMetricsReportDTO(BaseModel):
+    days: int
+    totals: MatchTotalsDTO
+    daily: list[MatchDayDTO]
