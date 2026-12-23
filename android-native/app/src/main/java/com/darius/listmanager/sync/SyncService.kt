@@ -326,6 +326,8 @@ class SyncService(
                 localSessionId = data.localSessionId,
                 accountUserId = owner,
                 dto = dto,
+                requestedClientUuid = data.clientUuid,
+                createOperationId = operation.id,
             )
             SyncResult.Success(resourceId = dto.id)
         } else if (response.isSuccessful) {

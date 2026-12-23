@@ -5,6 +5,34 @@ Newest entries on top.
 
 ---
 
+## 2026-12-24 - Offline team lists no longer touch the teammates' list (EX-176)
+
+Follow-up on `fix/p1-data-loss-protections`, with `origin/development` (`c2fec65`) merged in.
+
+**Problem**
+- Since `ce0ed31`, creating a team session returns the list the team already has open. The phone
+  then moved its whole offline queue onto that list. If the offline list had already gone to PDF,
+  the queued completion closed the teammates' list, without their products in any PDF. A queued
+  clear, quantity change or removal also hit their rows.
+
+**Changed** (`SessionPromotion.kt`, `SyncService.kt`)
+- A returned team session whose `client_uuid` is not ours is a list someone else opened.
+- Offline list still open: its queue becomes one add per product, with the final quantity.
+- Offline list already completed: nothing is sent, because its PDFs are out. The local copy stays
+  on the phone, inactive.
+- The creation is marked done in the same transaction, so a crash cannot replay it.
+
+**Checked**
+- Two new tests in `SessionSyncRecoveryTest`. Both fail without the fix.
+- Backend: 457 passed, 13 skipped (PostgreSQL suites, which run in CI).
+
+**Open questions**
+- An offline order that was completed this way is not recorded on the server. Recording it as its
+  own completed session needs an API addition; worth deciding with order history (`EX-191`).
+- Phones on an older app version still replay the old way until they update.
+
+---
+
 ## 2026-12-14 - Linear backlog sync + P1 data-loss protections (fix/p1-data-loss-protections)
 
 Based on `origin/development` at `64bfb7b`.
