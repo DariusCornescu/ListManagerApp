@@ -245,6 +245,7 @@ class SessionScreenUiTest {
         rule.onNodeWithText("2 produse · 3 buc.").assertExists()
         rule.onNodeWithText("Ai 2 produse în «De rezolvat» — nu vor apărea pe PDF.").assertExists()
         rule.onNodeWithText("Ai 1 produs necunoscut — nu va apărea pe PDF.").assertExists()
+        shoot("pre-pdf-warnings")
         rule.onNodeWithText("Reîncearcă").performClick()
         rule.onNodeWithText("Generează oricum").performClick()
         rule.onNodeWithText("Înapoi").performClick()
@@ -252,5 +253,32 @@ class SessionScreenUiTest {
         assertEquals(1, resynced)
         assertEquals(1, confirmed)
         assertEquals(1, dismissed)
+    }
+
+    @Test fun prePdfCheck_withNothingOpen_endsTheListWithoutWarnings() {
+        val summary = PrePdfSummary(
+            sessionId = 10L,
+            distributors = listOf(
+                DistributorOrderSummary("Distribuitor A", 2, 3),
+                DistributorOrderSummary("Distribuitor B", 1, 3),
+            ),
+            totalItems = 3,
+            totalQuantity = 6,
+            needsReviewCount = 0,
+            unknownCount = 0,
+            pendingOpsCount = 0,
+            heldConflictsCount = 0,
+        )
+        rule.setContent {
+            AppTheme(darkTheme = true) {
+                Surface(color = MaterialTheme.colorScheme.surface) {
+                    PrePdfCheckSheetContent(summary, onConfirm = {}, onResync = {}, onDismiss = {})
+                }
+            }
+        }
+
+        rule.onNodeWithText("Generează și încheie lista").assertExists()
+        rule.onNodeWithText("Generează oricum").assertDoesNotExist()
+        shoot("pre-pdf-clean-dark")
     }
 }
