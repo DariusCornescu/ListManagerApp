@@ -15,6 +15,21 @@ from ..websocket_manager import manager
 router = APIRouter()
 
 
+def product_updated_message(product: models.Product) -> dict:
+    """The live update phones expect after a product changes."""
+    return {
+        "type": "product_updated",
+        "data": {
+            "product_id": product.id,
+            "product_name": product.name,
+            "distributor_id": product.distributor_id,
+            "aliases": product.aliases,
+            "user_id": 0,
+            "username": "anonymous"
+        }
+    }
+
+
 def _commit_delete(db: Session, conflict_detail: dict) -> None:
     """Commit a delete, answering 409 if a linked row appeared after the check."""
     try:
@@ -279,17 +294,7 @@ async def update_product(
     db.refresh(product)
 
     # Notify all connected clients
-    await manager.broadcast({
-        "type": "product_updated",
-        "data": {
-            "product_id": product.id,
-            "product_name": product.name,
-            "distributor_id": product.distributor_id,
-            "aliases": product.aliases,
-            "user_id": 0,
-            "username": "anonymous"
-        }
-    })
+    await manager.broadcast(product_updated_message(product))
 
     return product
 

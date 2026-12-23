@@ -12,7 +12,7 @@ from .auth import resolve_token_user
 from .config import parse_cors_origins, settings
 from .limiting import limiter
 from .logging_setup import configure_logging
-from .routers import admin, auth, catalog, crashes, inventory, match_metrics, presence, sessions, speech, stats, teams
+from .routers import admin, alias_suggestions, auth, catalog, crashes, inventory, match_metrics, presence, sessions, speech, stats, teams
 from .websocket_manager import manager
 
 
@@ -64,6 +64,7 @@ for router in (
     speech.router,
     inventory.router,
     match_metrics.router,
+    alias_suggestions.router,
 ):
     app.include_router(router)
 

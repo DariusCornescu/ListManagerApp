@@ -400,3 +400,34 @@ class MatchMetricsReportDTO(BaseModel):
     days: int
     totals: MatchTotalsDTO
     daily: list[MatchDayDTO]
+
+# ===== Alias Suggestion Schemas =====
+class AliasSuggestionCreate(BaseModel):
+    product_id: int = Field(ge=1, le=SESSION_INT_MAX)
+    # A loose bound on the raw text; the real limits apply after normalization.
+    phrase: str = Field(max_length=500)
+
+
+class AliasSuggestionReceipt(BaseModel):
+    status: Literal["ignored", "pending", "approved", "rejected"]
+    # Empty when the phrase was ignored.
+    suggestion_id: Optional[int] = None
+
+
+class AliasSuggestionDTO(BaseModel):
+    id: int
+    product_id: int
+    product_name: str
+    product_aliases: Optional[str] = None
+    phrase: str
+    status: Literal["pending", "approved", "rejected"]
+    user_count: int
+    first_suggested_at: datetime
+    last_suggested_at: datetime
+
+
+class AliasSuggestionPageDTO(BaseModel):
+    items: list[AliasSuggestionDTO]
+    total: int
+    limit: int
+    offset: int

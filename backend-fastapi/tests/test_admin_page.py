@@ -36,6 +36,7 @@ def test_admin_page_uses_the_admin_routes(client):
         "/api/admin/auth-events",
         "/api/admin/crashes/groups",
         "/api/admin/match-metrics",
+        "/api/admin/alias-suggestions",
     ):
         assert route in body
 
