@@ -16,13 +16,14 @@ import com.darius.listmanager.data.repository.ProductRepository
 import com.darius.listmanager.data.repository.SpeechRepository
 import com.darius.listmanager.data.speech.AndroidSpeechProvider
 import com.darius.listmanager.data.speech.SpeechState
+import com.darius.listmanager.data.usecase.AddInventoryLinesUseCase
+import com.darius.listmanager.data.usecase.InventoryLine
 import com.darius.listmanager.data.workspace.InventoryEvents
 import com.darius.listmanager.data.workspace.WorkspaceManager
 import com.darius.listmanager.network.RetrofitClient
 import com.darius.listmanager.util.InventoryLineParser
 import com.darius.listmanager.util.InventoryMath
 import com.darius.listmanager.util.ParsedInventoryLine
-import com.darius.listmanager.util.ProductRanker
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,6 +54,7 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
         database.productDao(), pendingOperationRepo, application.applicationContext, RetrofitClient.api
     )
     private val inventoryRepository = InventoryRepository(database)
+    private val addInventoryLines = AddInventoryLinesUseCase(productRepository)
     private val workspaceManager = WorkspaceManager.getInstance(application)
     private val teamId: Long? get() = workspaceManager.currentWorkspace.value.teamIdOrNull
     private val pdfRepository = PdfRepository(application)
@@ -101,9 +103,7 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
                         if (_uiState.value.continuous && segments.size - 1 > committedSegments) {
                             val completed = segments.subList(committedSegments, segments.size - 1).toList()
                             committedSegments = segments.size - 1
-                            viewModelScope.launch {
-                                completed.forEach { insertSegment(it, quiet = true) }
-                            }
+                            viewModelScope.launch { insertSegments(completed) }
                         }
                     }
                     is SpeechState.Final -> {
@@ -156,68 +156,42 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
     private fun addSegments(segments: List<String>) {
         if (segments.isEmpty()) return
         viewModelScope.launch {
-            if (segments.size == 1) {
-                insertSegment(segments[0], quiet = false)
+            val lines = insertSegments(segments)
+            val message = if (segments.size > 1) {
+                val added = lines.count { it != null }
+                if (added == 1) "Adăugat un rând" else "Adăugate: $added rânduri"
             } else {
-                var added = 0
-                segments.forEach { if (insertSegment(it, quiet = true)) added++ }
-                _uiState.value = _uiState.value.copy(message = if (added == 1) "Adăugat un rând" else "Adăugate: $added rânduri")
+                val line = lines.single()
+                if (line == null) {
+                    "Nu am înțeles produsul. Mai spune o dată."
+                } else {
+                    val missing = mutableListOf<String>()
+                    if (line.quantity == null) missing.add("cantitatea")
+                    if (line.priceBani == null) missing.add("prețul")
+                    if (missing.isEmpty()) null
+                    else "${if (missing.size == 1) "Lipsește" else "Lipsesc"} ${missing.joinToString(" și ")}. Apasă pe rând ca să completezi."
+                }
             }
+            _uiState.value = _uiState.value.copy(message = message)
         }
     }
 
     /**
-     * Parse one raw line segment (catalog-aware split: "cuie de 5" keeps its
-     * number when the catalog recognizes the longer name) and insert it as a
-     * row. Quiet mode skips per-line snackbar messages (fluent dictation).
+     * Insert the rows said in [segments]. The list they were dictated into is read now:
+     * matching runs in the background, and the workspace may be switched meanwhile.
      */
-    private suspend fun insertSegment(segText: String, quiet: Boolean): Boolean {
-        val local = try {
-            productRepository.getAllLocal()
-        } catch (e: Exception) {
-            Log.e(TAG, "getAllLocal failed: ${e.message}", e)
-            emptyList()
-        }
-        val scorer: ((String) -> Double)? = if (local.isEmpty()) null else { candidate ->
-            ProductRanker.rank(candidate, local).firstOrNull()?.score ?: 0.0
-        }
-        val parsed = InventoryLineParser.parse(segText, scorer)
-        if (parsed == null || parsed.nameText.isBlank()) {
-            if (!quiet) {
-                _uiState.value = _uiState.value.copy(message = "Nu am înțeles produsul. Mai spune o dată.")
-            }
-            return false
-        }
-        val (name, productId) = resolveName(parsed.nameText, local)
-        inventoryRepository.insert(
-            teamId = teamId,
-            name = name,
-            productId = productId,
-            quantity = parsed.quantity,
-            priceBani = parsed.priceBani,
-            createdAt = System.currentTimeMillis(),
-        )
-        if (!quiet) {
-            val missing = mutableListOf<String>()
-            if (parsed.quantity == null) missing.add("cantitatea")
-            if (parsed.priceBani == null) missing.add("prețul")
-            _uiState.value = _uiState.value.copy(
-                message = if (missing.isEmpty()) null
-                          else "${if (missing.size == 1) "Lipsește" else "Lipsesc"} ${missing.joinToString(" și ")}. Apasă pe rând ca să completezi."
+    private suspend fun insertSegments(segments: List<String>): List<InventoryLine?> {
+        val team = teamId
+        return addInventoryLines(segments) { line ->
+            inventoryRepository.insert(
+                teamId = team,
+                name = line.name,
+                productId = line.productId,
+                quantity = line.quantity,
+                priceBani = line.priceBani,
+                createdAt = System.currentTimeMillis(),
             )
         }
-        return true
-    }
-
-    /** Adopt the catalog name + id only on a high-confidence match; else keep free text. */
-    private fun resolveName(
-        nameText: String,
-        local: List<com.darius.listmanager.data.local.entity.ProductEntity>
-    ): Pair<String, Long?> {
-        if (local.isEmpty()) return nameText to null
-        val top = ProductRanker.rank(nameText, local).firstOrNull()
-        return if (top != null && top.score >= MATCH_THRESHOLD) top.product.name to top.product.id
-        else nameText to null
     }
 
     fun updateItem(item: InventoryItemEntity) {
@@ -320,6 +294,5 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
 
     companion object {
         private const val TAG = "InventoryViewModel"
-        private const val MATCH_THRESHOLD = 0.82
     }
 }
