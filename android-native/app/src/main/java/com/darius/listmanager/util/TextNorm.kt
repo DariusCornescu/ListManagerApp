@@ -7,6 +7,8 @@ object TextNorm {
     private val WHITESPACE = Regex("\\s+")
     private val COMBINING_MARKS = Regex("\\p{InCombiningDiacriticalMarks}+")
     private val DIGITS_AROUND_X = Regex("(\\d)\\s*x\\s*(\\d)")
+    // "pe" means "by" only between two numbers; in "paine pe gratar" it is just a word.
+    private val PE_BETWEEN_NUMBERS = Regex("(?<=\\d)\\s+pe\\s+(?=\\d)")
     private val SPACED_DIMENSION = Regex("(\\d{1,3})\\s+(\\d{2,4})(?=\\s|$)")
     private val NUMBER = Regex("\\d+\\.?\\d*")
     private val DIMENSION = Regex("\\d+\\.?\\d*x\\d+\\.?\\d*(?:x\\d+\\.?\\d*)?")
@@ -42,10 +44,17 @@ object TextNorm {
         var result = this
             .replace("×", "x")
             .replace("*", "x")
-            .replace(" pe ", "x")
+            .replace(PE_BETWEEN_NUMBERS, "x")
             .replace(DIGITS_AROUND_X, "$1x$2")
 
-        result = result.replace(SPACED_DIMENSION, "$1x$2")
+        // A number that opens a phrase with a product after it is a count: "2 100 cuie"
+        // is two times "100 cuie", not the size 2x100.
+        val spaced = result
+        result = SPACED_DIMENSION.replace(spaced) { match ->
+            val opensPhrase = spaced.substring(0, match.range.first).isBlank()
+            val productFollows = spaced.substring(match.range.last + 1).isNotBlank()
+            if (opensPhrase && productFollows) match.value else "${match.groupValues[1]}x${match.groupValues[2]}"
+        }
         return result
     }
 
