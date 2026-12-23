@@ -31,6 +31,76 @@ Based on `origin/development` at `64bfb7b`.
 
 ---
 
+## 2026-11-16 - CI/CD adapted from the KlusAI webos pipeline (ci/adapt-webos-pipeline)
+
+Based on `origin/development` at `79af404`. ListManager's CI already used the core webos design:
+- path-filtered pull requests;
+- one required `ci-ok` aggregator;
+- per-job least privilege;
+- re-dispatch after a merge;
+- deploys that wait for checks;
+- a smoke test after each deploy.
+
+This change adds the pieces that were missing. It drops what only webos needs: self-hosted
+runners, the merge train, Docker images, DigitalOcean and Scaleway, and Teams and Slack.
+
+**Changed**
+- **Gates.**
+  - `check_test_report.py` fails a test suite that ran nothing, failed, or skipped a test not in
+    `.github/test-skips.txt`. Each entry there carries its reason. It runs after the backend,
+    Android unit, instrumented, contract and Flutter tests, and writes the counts to the run
+    summary.
+  - New `hygiene` job: a committed-secret guard on every event, and an AI-attribution check on
+    pull requests.
+  - New `ci-scripts` job: the 22 tests of `.github/scripts`.
+  - Both new jobs are required through `ci-ok`.
+- **Alerts.** `development-red` opens one issue when CI fails on `development` and closes it on
+  the next green run. It does not block.
+- **Releases.** `release.yml` ("Release: tag and notes"):
+  - tags a green `development` commit `vYYYY.MM.DD`;
+  - creates a GitHub Release, with notes grouped by pull request title prefix;
+  - sends Android through `android-distribute.yml`, which gains `workflow_call`.
+- **Version codes.** versionCode is now minutes since 2026-01-01 UTC. The old 100 + run-number
+  scheme reached 109; the new one starts near 460,000 and rises for both triggers. A tagged build
+  takes its versionName from the tag (`LISTMANAGER_VERSION_NAME` in `build.gradle.kts`).
+- **Rollback.** `deploy-smoke.yml` rolls back to the previous live Render deploy when the smoke
+  test fails on a successful deploy.
+  - It escalates instead when the release changed `alembic/versions` or an incident is already
+    open.
+  - One `production-incident` issue reports what happened.
+  - The run is never cancelled mid-rollback.
+  - A rollback through the API keeps auto-deploy on. A dashboard rollback turns it off.
+- **Names and templates.** Workflow names follow `<Category>: <what>` (`.github/workflows/README.md`).
+  `CI` keeps its name. Pull request and issue templates were added.
+- **Docs.** DEPLOYMENT.md "CI/CD" was rewritten, with new "Rollback" and "Releases" sections. The
+  README's CI/CD paragraph was updated.
+
+**Verification** (local)
+- Script tests: 22 passed.
+- Every workflow and template parses as YAML. actionlint runs in CI.
+- `check_test_report.py` on real results:
+  - Android Debug and Release: 848 tests, 840 passed, 8 allowed skips, 0 unexpected.
+  - Flutter: 64 tests, 59 passed, 5 allowed skips.
+  - The contract suite without a backend fails, as intended.
+  - On the way it caught a Windows console encoding crash, now fixed: stdout is UTF-8.
+- Secret guard: clean on all 572 tracked files.
+- Release notes against real history: grouped correctly from #23 to #59.
+- APK versions checked with aapt2:
+  - tagged: `460028` / `2026.11.16`;
+  - untagged: `460028` / `2.0.460028`;
+  - default: `2` / `2.0`.
+
+**Not verified until it first happens**
+- A real release run: the tag push, `gh release create`, and the reusable call with
+  `secrets: inherit`.
+- A real rollback against the Render API. Only the selection and the migration rule are tested.
+
+**Needs you (one time)**
+- Add the `RENDER_API_KEY` secret and the `RENDER_SERVICE_ID` variable (DEPLOYMENT.md,
+  "Rollback"). Until then a failed smoke test opens an issue but does not roll back.
+
+---
+
 ## 2026-11-16 - Docs: root README with current UI images (docs/root-readme)
 
 Based on `origin/development` at `609c502`.
@@ -59,29 +129,85 @@ Based on `origin/development` at `609c502`.
 
 ---
 
-## 2026-11-08 - Android in-app update verified on the phone; docs and log tidy-up
+## 2026-11-09 - Mobile QA verification pass and ranker recall fix
 
-**Verified on the S25**: 2.0.108, which includes #55, updated itself to 2.0.109.
-- A fresh start checked at once.
-- **New version available** appeared, and the APK downloaded in about 4 seconds.
-- The install screen asked to allow installs from this source and installed 2.0.109 at 23:40,
-  with no crash.
+All six gates from a pasted QA spec were run on `origin/development` (`0d813f6`) plus this
+branch. The work was first done on a worktree cut from the stale local `development` (11-06,
+207 commits behind). It was then rebuilt on `origin`, keeping only what still applied. The
+first audit's findings were stale, because `origin` already has the session redesign
+(grouping, swipe, "Se generează…"), WebSocket reconnect, and the `*UiTest` suites the spec
+names.
 
 **Changed**
-- `AppUpdates.kt` logs each SDK status once. Before, `DOWNLOADING` was logged about four times a
-  second.
-- `DEPLOYMENT.md` now says the app checks at every start (the hour applies only to returning to
-  the front). It lists the one-time steps per phone:
-  - **Enable testing features** sign-in, where pressing Back cancels it;
-  - **Allow from this source**;
-  - one App Tester install for phones on a version before 2.0.108.
+- `test`: `ResolveSpokenProductRankingTest` runs the resolver cases from the instrumented
+  `Milestone3IntegrationTest` on the JVM (Robolectric, Room FTS, offline). The cases cover
+  diacritics, aliases, confidence bands, blank and out-of-domain input, and screw and tyre
+  dimensions with sibling variants. They also cover quantified multi-product phrases.
+- `test`: `ProductRankerLatencyTest` measures p95 over 1,000 products: 19 ms against
+  Milestone3's 500 ms budget. `GeneratePdfsUseCaseTest` covers the empty session.
+- **`fix`:** a distributor name containing `/` sent the order PDF into a missing folder.
+  Writing threw, so PDF generation failed for the whole session. File names are now
+  sanitised. `PdfFileNameTest` failed before the fix.
+- **`fix` (ranker recall):**
+  - **Cause:** `tokenSetSimilarity` was exact-token Jaccard. `cartafi`, `meri` and `pâini`
+    ranked the right product first but scored 0.50–0.54, below the 0.60 Suggestions band.
+  - **Change:** a token pair of at least 4 letters with edit similarity of 0.75 or more now
+    earns partial credit, so exact scores are unchanged. Substring pairs earn none: a version
+    that counted them auto-added Coca Cola for a garbled "ciocan".
+  - **Synthetic benchmark** (production settings):
 
-  It also shows how to read the `AppUpdates` log.
-- The preview app ("ListManager NOU") was uninstalled from the phone at the user's request, so
-  only the Firebase build is left.
+    | Metric | Before | After |
+    |---|---|---|
+    | Top-1 | 0.944 | 0.955 |
+    | Known products resolved to Unknown (of 1,000) | 368 | 322 |
+    | False auto-adds | 0 | 0 |
+    | Out-of-catalog phrases reaching Suggestions (of 100) | 0 | 0 |
 
-**Checked**: `AppUpdatesTest` on debug (6 tests) and release with Firebase settings (6 tests, 1
-skipped). `AppUpdatesInstallThemeTest` passes.
+  - **Floors:** `RankerExperimentsTest` now holds all four values as floors.
+  - **Caveat:** the noise is synthetic, so this is not proof against real dictation.
+- **`fix` (lint):** `AboutScreen` cast `LocalContext` to `Activity`. That is a lint error
+  (`ContextCastToActivity`) that failed `lintPreview`, which CI does not run. It now uses
+  `LocalActivity`.
+
+**Verification** (this branch)
+- Tools: 14 passed.
+- Backend: 460 passed, 0 skipped. This includes the real PostgreSQL 17.11 gate in Docker.
+- Android unit tests, with 0 failed in every variant:
+  - Debug: 505 of 506 passed.
+  - Release: 384 of 385 passed.
+  - Preview: 384 of 385 passed.
+  - The one skip in each is `LocalCatalogSegmentationBenchmarkTest`. It needs
+    `LISTMANAGER_CATALOG_JSON` (a real catalog export).
+- Android build: `lintPreview` shows 0 errors and 83 warnings. `compilePreviewAndroidTestKotlin`
+  and `assemblePreview` pass.
+- 16 KB: all 10 arm64-v8a and x86_64 libraries are aligned to 0x4000 or more, and
+  `zipalign -c -P 16 -v 4` passes.
+- Flutter: `analyze` is clean. `flutter test` gives 64 passed and 0 skipped, because the
+  contract tests ran against a live backend.
+
+**Not verified**
+- Instrumented tests (`OnnxRuntimeSmokeTest`, `Milestone3IntegrationTest`, …) need a device or
+  emulator. None was attached, so they were compiled only.
+- PDF rendering: Robolectric's `PdfDocument` throws "document is closed!". The content of each
+  per-distributor PDF and its "Page X of N" footer are not exercised off-device.
+
+**Spec names with no code behind them** (reported, not created)
+- Classes: `ListeningCoordinator`, `SessionOutbox`, `ReconnectBackoff` (reconnect is
+  `ReconnectingSocket`), `AuthFormRules` (the rule is `isAuthSubmitEnabled`; its test exists),
+  `PdfReport`.
+- Tests: `VoiceBenchmarkTest` is `ProductRankerBenchmarkTest` here. `WorkspaceSwitchTest` is
+  `WorkspaceManagerTest`.
+- Fields: the crash idempotency field is `event_id`, not `client_event_id`.
+
+**Machine notes**
+- pytest cannot write to `%TEMP%\pytest-of-c0rnesky` here; pass `--basetemp`.
+- The main checkout's `backend-fastapi\.venv` is stale (pytest 7.4.3 against the pinned 9.2.0).
+
+**Next**
+- Add `lintPreview` to CI; open PR #56 does this.
+- Check the fuzzy token credit on real dictations once EX-19 collects them: 322 of 1,000
+  synthetic known cases still resolve to Unknown.
+- Device run for the instrumented tests and PDF rendering.
 
 ---
 
