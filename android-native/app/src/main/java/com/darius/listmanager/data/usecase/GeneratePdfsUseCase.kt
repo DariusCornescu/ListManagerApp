@@ -31,7 +31,6 @@ class GeneratePdfsUseCase(
         itemsByDistributor.forEach { (distributorName, items) ->
             val pdfItems = items.map { item ->
                 PdfItem( productName = item.productName, quantity = item.quantity,
-                    size = null, // extended later
                     barcode = null // extended later
                 )
             }

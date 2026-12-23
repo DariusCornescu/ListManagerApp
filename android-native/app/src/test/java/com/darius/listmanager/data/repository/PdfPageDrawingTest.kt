@@ -14,6 +14,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.util.Date
 import java.util.GregorianCalendar
 
 /**
@@ -119,6 +120,44 @@ class PdfPageDrawingTest {
             val names = pages.flatMap { it.first.strings }.count { it.startsWith("Produs ") }
             assertEquals("$count items", count, names)
         }
+    }
+
+    @Test
+    fun orderPdfIsInRomanianWithoutASizeColumn() {
+        val (first, second) = orderPages(19).map { it.first }
+        val month = java.text.SimpleDateFormat("MMM", java.util.Locale.forLanguageTag("ro-RO")).format(Date(date))
+
+        assertEquals(
+            listOf("Listă de comandă", "Distribuitor: Lactate Țara SRL", "Data: 05 $month 2026, 14:30", "Cant.", "Produs"),
+            first.strings.take(5)
+        )
+        assertEquals(listOf("Pagina 1 din 2", "Generat de List Manager"), first.strings.takeLast(2))
+        assertEquals(
+            listOf("Cant.", "Produs", "2", "Smântână fermentată 19", "Total produse: 38", "Pagina 2 din 2", "Generat de List Manager"),
+            second.strings
+        )
+    }
+
+    @Test
+    fun inventoryPdfLabelsAreRomanian() {
+        val strings = inventoryPages(1).single().first.strings
+
+        assertTrue(strings.containsAll(listOf("Inventar", "Produs", "Cant.", "Preț", "Valoare", "Total: 99,00 lei")))
+        assertTrue("Pagina 1 din 1" in strings)
+    }
+
+    @Test
+    fun longProductNamesAreTruncatedInsideTheirColumn() {
+        val name = orderPages(2).single().first.texts.single { it.value.startsWith("Brânză") }
+
+        assertTrue(name.value.endsWith("..."))
+        assertTrue(name.right <= PdfRepository.PAGE_WIDTH - 50f)
+    }
+
+    @Test
+    fun theDefaultFontHasRomanianLetters() {
+        val paint = Paint()
+        "ăâîșțĂÂÎȘȚ".forEach { assertTrue("no glyph for $it", paint.hasGlyph(it.toString())) }
     }
 
     @Test
