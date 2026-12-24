@@ -9,7 +9,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], manifest = Config.NONE)
 class SyncWorkRequestTest {
 
     /** Why this class exists: this exact combination made every immediate sync throw. */
@@ -22,9 +27,17 @@ class SyncWorkRequestTest {
         }
     }
 
-    @Test fun immediateRequest_canBeBuilt_andIsExpedited() {
-        val request = SyncWorker.immediateSyncRequest()
-        assertTrue(request.workSpec.expedited)
+    @Test
+    @Config(sdk = [31, 35])
+    fun immediateRequest_fromAndroid12_isExpedited() {
+        assertTrue(SyncWorker.immediateSyncRequest().workSpec.expedited)
+    }
+
+    /** Expedited there means a foreground service, and the worker has no notification for one. */
+    @Test
+    @Config(sdk = [26, 30])
+    fun immediateRequest_beforeAndroid12_isNotExpedited() {
+        assertFalse(SyncWorker.immediateSyncRequest().workSpec.expedited)
     }
 
     @Test fun immediateRequest_waitsForNetworkOnly() {

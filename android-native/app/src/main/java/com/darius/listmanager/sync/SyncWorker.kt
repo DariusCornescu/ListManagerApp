@@ -1,6 +1,7 @@
 package com.darius.listmanager.sync
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import androidx.work.*
 import com.darius.listmanager.data.local.AppDatabase
@@ -57,7 +58,13 @@ class SyncWorker( context: Context, params: WorkerParameters ) : CoroutineWorker
         internal fun immediateSyncRequest(): OneTimeWorkRequest =
             OneTimeWorkRequestBuilder<SyncWorker>()
                 .setConstraints(immediateConstraints)
-                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .apply {
+                    // Before Android 12, WorkManager runs expedited work as a foreground service
+                    // and fails a worker that has no notification to show for it.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                    }
+                }
                 .addTag(TAG)
                 .build()
 
