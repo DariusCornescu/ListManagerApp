@@ -7,30 +7,32 @@ Newest entries on top.
 
 ## 2026-12-24 - Mobile app round: voice, live updates, search and release build (EX-178 to EX-194)
 
-Ten branches, one per topic. #63, #64 and #65 are merged; the others wait for review.
+One branch per topic. All are merged except #75 and the crash recovery fix.
 
 **Merged**
 - #63: pre-PDF check, data-loss fixes and offline team lists (EX-174 to EX-177).
 - #64: server side of match counters and alias suggestions, with their admin sections (EX-180,
   EX-181).
 - #65: PDF layout (EX-189).
-
-**In review**
 - #67: add a product by typing its name (EX-188).
 - #68: every live update arrives, and the phone catches up after a gap. The list stays usable
   while it refreshes, and edits no longer wait for a refresh (EX-193).
 - #69: counts said before sizes, and inventory matching off the main thread (EX-182).
 - #70: the microphone stops with its screen. Recognizer errors are retried five times, with
   growing waits, then shown (EX-178).
-- #71, on top of #69: catalog search ignores Romanian diacritics. Room goes from version 10 to 11;
+- #71: catalog search ignores Romanian diacritics. Room goes from version 10 to 11;
   the upgrade rebuilds only the search index.
 - #73: the phone reports match counters and suggests aliases from review picks (EX-180, EX-181).
 - #74: `minSdk` from 34 to 26 (EX-194).
-- #75, on top of #74: R8 shrinks the release build, 138.5 MB to 126.8 MB.
+
+**In review**
+- #75: try its APK on a phone before merging. R8 shrinks the release build, 138.5 MB to 126.8 MB.
   `android-native/tools/check_release_shrink.py` checks the finished APK (EX-194).
+- `fix/crash-recovery-data-loss`: crash recovery deletes the local database only when SQLite is
+  corrupt. After any other error it keeps the data and tries again on the next start.
 
 **Checked**
-- All open branches merged together, without conflicts: `testDebugUnitTest testReleaseUnitTest
+- #67 to #75 merged together, before their merge: `testDebugUnitTest testReleaseUnitTest
   lintPreview compilePreviewAndroidTestKotlin assemblePreview assembleRelease` pass, with 1135
   tests run, 0 failed, 10 skipped. The APK check finds no problems.
 - The Room upgrade also ran on CI's API 34 emulator.
@@ -47,10 +49,10 @@ Ten branches, one per topic. #63, #64 and #65 are merged; the others wait for re
 - `app/src/test` also compiles for release, where `androidx.test` does not exist. Run
   `testReleaseUnitTest` too, not only the debug variant.
 - Close every database a test opens. Otherwise its finalizer can crash the whole test JVM.
+- `ProductPickerTest.typing_searchesOnlyOnceItPauses` uses real 20 ms pauses and failed once on a
+  busy machine. Give it a test clock if it fails again.
 
 **Open questions**
-- `CrashLoopGuard` deletes the local database on any error during its cleanup, not only when SQLite
-  is corrupt. A full disk could cost unsent edits. Restrict it to corruption?
 - Installing an older build over database version 11 erases the local database, unsent edits
   included.
 - A CSV import with an `aliases` column overwrites learned aliases. Merge them instead?
