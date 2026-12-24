@@ -4,6 +4,8 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.darius.listmanager.data.learning.MatchCounter
+import com.darius.listmanager.data.learning.MatchLearningStore
 import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.repository.*
 import com.darius.listmanager.data.usecase.AddProductUseCase
@@ -43,6 +45,9 @@ class NeedsReviewViewModel(application: Application) : AndroidViewModel(applicat
     private val needsReviewRepository = NeedsReviewRepository(database.needsReviewDao())
     private val resolveSpokenProductUseCase = ResolveSpokenProductUseCase(productRepository)
     private val addProductUseCase = AddProductUseCase(sessionRepository)
+    private val matchLearning = MatchLearningStore.create(application)
+    // A second tap can arrive before the row leaves the screen; each phrase counts once.
+    private val countedReviews = mutableSetOf<Long>()
 
     private val _uiState = MutableStateFlow(NeedsReviewUiState())
     val uiState: StateFlow<NeedsReviewUiState> = _uiState.asStateFlow()
@@ -66,6 +71,9 @@ class NeedsReviewViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun addCandidate(reviewId: Long, spokenText: String, productId: Long, productName: String) {
+        // Read now: the order on screen is the one the person chose from.
+        val position = _uiState.value.items.firstOrNull { it.id == reviewId }
+            ?.candidates?.indexOfFirst { it.product.id == productId } ?: -1
         viewModelScope.launch {
             try {
                 val workspaceManager = com.darius.listmanager.data.workspace.WorkspaceManager.getInstance(getApplication())
@@ -78,6 +86,7 @@ class NeedsReviewViewModel(application: Application) : AndroidViewModel(applicat
                     SpokenQuantity.from(spokenText)
                 )
                 needsReviewRepository.deleteById(reviewId)
+                if (position >= 0) countOnce(reviewId, MatchCounter.selected(position))
                 _uiState.value = _uiState.value.copy(message = "Adăugat: $productName")
             } catch (e: Exception) {
                 Log.e("NeedsReviewVM", "addCandidate failed", e)
@@ -90,12 +99,20 @@ class NeedsReviewViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             unknownRepository.insert(spokenText)
             needsReviewRepository.deleteById(reviewId)
+            countOnce(reviewId, MatchCounter.UNKNOWN)
             _uiState.value = _uiState.value.copy(message = "Mutat la necunoscute: „$spokenText”")
         }
     }
 
     fun dismiss(reviewId: Long) {
-        viewModelScope.launch { needsReviewRepository.deleteById(reviewId) }
+        viewModelScope.launch {
+            needsReviewRepository.deleteById(reviewId)
+            countOnce(reviewId, MatchCounter.REVIEW_DISMISSED)
+        }
+    }
+
+    private fun countOnce(reviewId: Long, counter: MatchCounter) {
+        if (countedReviews.add(reviewId)) matchLearning.count(counter)
     }
 
     fun clearMessage() {

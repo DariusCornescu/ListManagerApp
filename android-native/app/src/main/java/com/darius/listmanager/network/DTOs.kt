@@ -49,3 +49,18 @@ data class InventoryDTO( val id: Long, val owner_user_id: Long?, val team_id: Lo
 data class InventoryItemCreate( val item_uuid: String, val name: String, val product_id: Long?, val quantity: Double?, val price_bani: Long? )
 data class InventoryItemUpdate( val name: String, val product_id: Long?, val quantity: Double?, val price_bani: Long?, val version: Int, val idempotency_key: String )
 data class InventoryClearRequest( val idempotency_key: String )
+
+/** Counts only: the server refuses unknown fields, so no phrase or name can ride along. */
+data class MatchMetricsRequest(
+    val batch_id: String,
+    val app_version: String?,
+    val auto_add: Int,
+    val auto_add_undo: Int,
+    val review_shown: Int,
+    val review_selected_first: Int,
+    val review_selected_second: Int,
+    val review_selected_third: Int,
+    val review_selected_other: Int,
+    val review_dismissed: Int,
+    val unknown_count: Int,
+)

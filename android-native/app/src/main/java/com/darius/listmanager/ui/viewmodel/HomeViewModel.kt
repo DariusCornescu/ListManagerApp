@@ -2,10 +2,13 @@ package com.darius.listmanager.ui.viewmodel
 
 import android.app.Application
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.darius.listmanager.data.embedding.EmbeddingBackfill
 import com.darius.listmanager.data.embedding.EmbeddingModel
+import com.darius.listmanager.data.learning.MatchCounter
+import com.darius.listmanager.data.learning.MatchLearningStore
 import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.settings.AppSettings
 import com.darius.listmanager.data.repository.*
@@ -38,6 +41,8 @@ data class LastAdded(
     val productId: Long,
     val name: String,
     val quantity: Int,
+    /** True when voice added it without asking, not picked from suggestions. */
+    val automatic: Boolean = false,
 ) {
     companion object { const val UNDO_WINDOW_MILLIS = 6_000L }
 }
@@ -88,6 +93,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val undoAddUseCase = UndoAddUseCase(sessionRepository)
     private val workspaceManager = WorkspaceManager.getInstance(application)
     private val settings = AppSettings.getInstance(application)
+    private val matchLearning = MatchLearningStore.create(application)
 
     private val _uiState = MutableStateFlow(HomeUiState(continuousDictation = settings.continuousDictation.value))
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -178,7 +184,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     /** Turned off while listening, it stops after the phrase being said. */
     fun setContinuousDictation(enabled: Boolean) = settings.setContinuousDictation(enabled)
 
-    private fun processSpokenText(spokenText: String, alternatives: List<String> = emptyList()) {
+    @VisibleForTesting
+    internal fun processSpokenText(spokenText: String, alternatives: List<String> = emptyList()) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isProcessing = true)
 
@@ -207,7 +214,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                             }
                             val quantity = SpokenQuantity.from(segment)
                             addProductUseCase.execute(session.id, result.product.id, quantity)
-                            showLastAdded(session.id, result.product.id, result.product.name, quantity)
+                            matchLearning.count(MatchCounter.AUTO_ADD)
+                            showLastAdded(
+                                session.id, result.product.id, result.product.name, quantity,
+                                automatic = true,
+                            )
                             added++
                         }
                         is ResolveResult.Suggestions -> {
@@ -220,6 +231,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                                 sessionId = session.id,
                                 createdAt = System.currentTimeMillis()
                             )
+                            // Counted here, once per phrase, however often Review is opened.
+                            matchLearning.count(MatchCounter.REVIEW_SHOWN)
                             // One question at a time. Anything else waits in "De rezolvat".
                             if (_uiState.value.suggestionPrompt == null && result.products.isNotEmpty()) {
                                 _uiState.value = _uiState.value.copy(
@@ -240,6 +253,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                                 "Unknown: '${result.spokenText}'"
                             }
                             unknownRepository.insert(result.spokenText)
+                            matchLearning.count(MatchCounter.UNKNOWN)
                             unknown++
                         }
                     }
@@ -268,9 +282,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun showLastAdded(sessionId: Long, productId: Long, name: String, quantity: Int) {
+    private fun showLastAdded(
+        sessionId: Long,
+        productId: Long,
+        name: String,
+        quantity: Int,
+        automatic: Boolean = false,
+    ) {
         _uiState.value = _uiState.value.copy(
-            lastAdded = LastAdded(nextAddToken++, sessionId, productId, name, quantity),
+            lastAdded = LastAdded(nextAddToken++, sessionId, productId, name, quantity, automatic),
             canUndoLastAdded = true,
         )
         undoWindow?.cancel()
@@ -291,6 +311,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 undoAddUseCase.execute(last.sessionId, last.productId, last.quantity)
+                // Only an add voice made by itself says anything about the matching.
+                if (last.automatic) matchLearning.count(MatchCounter.AUTO_ADD_UNDO)
             } catch (e: Exception) {
                 Log.e(TAG, "Error undoing an add", e)
                 _uiState.value = _uiState.value.copy(message = "Nu am putut anula. Verifică lista.")
@@ -305,6 +327,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 addProductUseCase.execute(prompt.sessionId, candidate.product.id, prompt.quantity)
                 needsReviewRepository.deleteById(prompt.reviewId)
+                val position = prompt.candidates.indexOf(candidate)
+                if (position >= 0) matchLearning.count(MatchCounter.selected(position))
                 showLastAdded(prompt.sessionId, candidate.product.id, candidate.product.name, prompt.quantity)
                 _uiState.value = _uiState.value.copy(
                     sessionAddedCount = _uiState.value.sessionAddedCount + 1

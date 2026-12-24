@@ -71,7 +71,12 @@ class ListManagerApp : Application() {
         // Process-wide, so rotating the screen or replacing the activity doesn't count as
         // leaving, and a process started only for background sync opens no live socket.
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStart(owner: LifecycleOwner) = WebSocketService.getInstance().setForeground(true)
+            override fun onStart(owner: LifecycleOwner) {
+                WebSocketService.getInstance().setForeground(true)
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    com.darius.listmanager.sync.MatchLearningUploader.create(this@ListManagerApp).flush()
+                }
+            }
             override fun onStop(owner: LifecycleOwner) = WebSocketService.getInstance().setForeground(false)
         })
 

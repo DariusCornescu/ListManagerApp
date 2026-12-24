@@ -160,6 +160,9 @@ class SessionRepositoryWriteThroughTest {
         override suspend fun reportCrash(crash: CrashReportRequest): Response<Unit> =
             Response.success(Unit)
 
+        override suspend fun reportMatchMetrics(batch: MatchMetricsRequest): Response<Unit> =
+            Response.success(Unit)
+
         override suspend fun getPresence(): Response<List<PresenceUserDTO>> =
             Response.success(emptyList())
 

@@ -122,6 +122,7 @@ class SyncWorker( context: Context, params: WorkerParameters ) : CoroutineWorker
             when (result) {
                 is SyncResult.Success -> {
                     Log.d(TAG, "Sync completed successfully")
+                    MatchLearningUploader.create(applicationContext).flush()
                     Log.d(TAG, "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
                     Result.success()
                 }
