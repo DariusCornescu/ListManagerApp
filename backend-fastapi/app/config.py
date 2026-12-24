@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     # Crash reports carry usernames and arrive without sign-in; older ones are deleted.
     # 0 turns the purge off.
     CRASH_REPORT_RETENTION_DAYS: int = 180
+    # Voice-matching counters older than this are deleted. 0 turns the purge off.
+    MATCH_METRICS_RETENTION_DAYS: int = 180
 
     RATE_LIMIT_ENABLED: bool = True
 

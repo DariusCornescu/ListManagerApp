@@ -18,6 +18,7 @@ def test_admin_page_served_with_every_section(client):
         "Activitate",
         "Comenzi",
         "Erori",
+        "Potrivire vocală",
     ):
         assert section in body
     assert "Import CSV" in body
@@ -34,6 +35,8 @@ def test_admin_page_uses_the_admin_routes(client):
         "/api/admin/orders",
         "/api/admin/auth-events",
         "/api/admin/crashes/groups",
+        "/api/admin/match-metrics",
+        "/api/admin/alias-suggestions",
     ):
         assert route in body
 

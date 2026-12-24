@@ -254,7 +254,8 @@
       <a href="#activitate" data-section="activitate">Activitate<kbd>5</kbd></a>
       <a href="#comenzi" data-section="comenzi">Comenzi<kbd>6</kbd></a>
       <a href="#erori" data-section="erori">Erori<span class="count hidden" id="errorCount" title="Rapoarte în ultimele 7 zile"></span><kbd id="errorKbd">7</kbd></a>
-      <div class="foot">1–7 secțiuni · / caută<br />Zilele sunt în UTC</div>
+      <a href="#potrivire" data-section="potrivire">Potrivire vocală<kbd>8</kbd></a>
+      <div class="foot">1–8 secțiuni · / caută<br />Zilele sunt în UTC</div>
     </nav>
 
     <main>
@@ -485,6 +486,34 @@
           </div>
         </div>
       </section>
+
+      <!-- ===== Potrivire vocală ===== -->
+      <section data-section="potrivire" hidden>
+        <div class="head">
+          <h1>Potrivire vocală</h1>
+          <div class="seg" data-period></div>
+          <button class="btn" type="button" data-refresh="potrivire">⟳ Reîncarcă</button>
+          <div class="sub">Telefoanele trimit doar numărători: nu se păstrează ce s-a spus și nici numele produselor.</div>
+        </div>
+        <div id="matchKpis" class="kpis"></div>
+        <div class="panel">
+          <div class="panel-head"><h2>Aliasuri propuse</h2></div>
+          <div class="toolbar">
+            <select id="aliasStatus" aria-label="Filtru stare propuneri">
+              <option value="pending">În așteptare</option>
+              <option value="approved">Aprobate</option>
+              <option value="rejected">Respinse</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Expresie</th><th>Produs</th><th>Aliasuri actuale</th><th class="num">Utilizatori</th><th>Prima</th><th>Ultima</th><th></th></tr></thead>
+              <tbody id="aliasRows"></tbody>
+            </table>
+          </div>
+          <div class="pager"><span id="aliasPageInfo" class="grow"></span></div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -513,10 +542,11 @@
   <script>
     // Every value from the server is shown with textContent: crash reports
     // arrive without sign-in, and this page holds an admin token.
-    const SECTIONS = ["panou", "produse", "utilizatori", "echipe", "activitate", "comenzi", "erori"];
+    const SECTIONS = ["panou", "produse", "utilizatori", "echipe", "activitate", "comenzi", "erori", "potrivire"];
     const TITLES = {
       panou: "Panou", produse: "Produse și distribuitori", utilizatori: "Utilizatori",
       echipe: "Echipe", activitate: "Activitate", comenzi: "Comenzi", erori: "Erori",
+      potrivire: "Potrivire vocală",
     };
     const PERIODS = [7, 30, 90];
     const CATALOG_PAGE_SIZE = 50;
@@ -724,6 +754,11 @@
             ? `Distribuitorul are încă ${countRo(detail.product_count, "produs", "produse")}. Șterge-le sau mută-le întâi.`
             : "Distribuitorul are încă produse. Șterge-le sau mută-le întâi.";
         }
+        if (detail.code === "phrase_belongs_to_other_product") {
+          return "Expresia este deja numele sau aliasul altui produs.";
+        }
+        if (detail.code === "suggestion_approved") return "Propunerea este deja aprobată.";
+        if (detail.code === "suggestion_rejected") return "Propunerea este deja respinsă.";
         if (detail.code === "product_on_lists") {
           return "Produsul apare pe liste, așa că nu se poate șterge. Comenzile vechi trebuie să rămână lizibile.";
         }
@@ -795,6 +830,7 @@
       activitate: loadActivity,
       comenzi: loadOrders,
       erori: loadCrashes,
+      potrivire: loadMatching,
     };
 
     function currentSection() {
@@ -1678,6 +1714,71 @@
     }
     sortRenderers.crashes = renderCrashes;
 
+    // ----- Potrivire vocală -----
+    let matchRequest = 0;
+
+    function rate(part, whole) {
+      return whole ? (part / whole).toLocaleString("ro-RO", { style: "percent", maximumFractionDigits: 1 }) : "—";
+    }
+
+    async function loadMatching() {
+      loadAliasSuggestions();
+      const request = ++matchRequest;
+      loadingInto($("matchKpis"));
+      let report;
+      try { report = await apiGet("/api/admin/match-metrics?days=" + period); }
+      catch (e) { if (request === matchRequest) failInto($("matchKpis")); return; }
+      if (request !== matchRequest) return;
+      const t = report.totals, daily = report.daily;
+      const picked = t.review_selected_first + t.review_selected_second + t.review_selected_third + t.review_selected_other;
+      clear($("matchKpis")).append(
+        kpi("Adăugări automate anulate", rate(t.auto_add_undo, t.auto_add),
+          t.auto_add ? `${num(t.auto_add_undo)} din ${num(t.auto_add)}` : "nicio adăugare automată"),
+        kpi("Prima sugestie aleasă", rate(t.review_selected_first, t.review_shown),
+          t.review_shown ? `${num(t.review_selected_first)} din ${num(t.review_shown)} afișări` : "nicio verificare"),
+        kpi("Adăugări automate", t.auto_add, "", series(daily, "auto_add")),
+        kpi("Verificări afișate", t.review_shown, `${num(picked)} alese · ${num(t.review_dismissed)} respinse`, series(daily, "review_shown")),
+        kpi("Alte alegeri", picked - t.review_selected_first,
+          `a doua ${num(t.review_selected_second)} · a treia ${num(t.review_selected_third)} · alta ${num(t.review_selected_other)}`),
+        kpi("Nerecunoscute", t.unknown_count, "", series(daily, "unknown_count")),
+      );
+    }
+
+    // Phrases are typed by any account, so they are only ever shown as text.
+    let aliasRequest = 0;
+
+    async function loadAliasSuggestions() {
+      const request = ++aliasRequest;
+      const status = $("aliasStatus").value;
+      emptyRow($("aliasRows"), 7, "Se încarcă…");
+      $("aliasPageInfo").textContent = "";
+      let page;
+      try { page = await apiGet("/api/admin/alias-suggestions?status=" + status); }
+      catch (e) { if (request === aliasRequest && e.message !== "denied") emptyRow($("aliasRows"), 7, "Propunerile nu s-au putut încărca.", true); return; }
+      if (request !== aliasRequest) return;
+      const tbody = clear($("aliasRows"));
+      if (!page.items.length) emptyRow(tbody, 7, "Nicio propunere.");
+      page.items.forEach(s => tbody.appendChild(el("tr", {},
+        el("td", { class: "mono wrap", text: s.phrase }),
+        el("td", { class: "wrap", text: s.product_name }),
+        el("td", { class: "mono muted wrap", text: s.product_aliases || "" }),
+        el("td", { class: "num", text: num(s.user_count) }),
+        timeCell(s.first_suggested_at),
+        timeCell(s.last_suggested_at),
+        el("td", { class: "actions" }, status === "pending" ? [
+          el("button", { class: "btn sm primary", type: "button", text: "Aprobă", onclick: () => reviewSuggestion(s, "approve") }), " ",
+          el("button", { class: "btn sm danger", type: "button", text: "Respinge", onclick: () => reviewSuggestion(s, "reject") }),
+        ] : []))));
+      $("aliasPageInfo").textContent = `${num(page.items.length)} din ${num(page.total)}`;
+    }
+
+    async function reviewSuggestion(s, action) {
+      if (action === "reject" && !await confirmDialog(`Respingi „${s.phrase}”?`, `Expresia nu va mai fi propusă pentru „${s.product_name}”.`, "Respinge", true)) return;
+      const result = await apiMutate(`/api/admin/alias-suggestions/${s.id}/${action}`, "POST");
+      if (result.ok) toast(action === "approve" ? "Alias adăugat." : "Propunere respinsă.");
+      loadAliasSuggestions();
+    }
+
     // ----- wiring -----
     $("loginForm").addEventListener("submit", login);
     $("logoutBtn").addEventListener("click", logout);
@@ -1704,6 +1805,7 @@
     $("confirmBtn").addEventListener("click", commitImport);
     $("userSearch").addEventListener("input", renderUsers);
     $("userFilter").addEventListener("change", renderUsers);
+    $("aliasStatus").addEventListener("change", loadAliasSuggestions);
     populateEventFilter();
     $("eventFilter").addEventListener("change", () => { eventOffset = 0; loadEventPage(); });
     $("eventPrev").addEventListener("click", () => changeEventPage(-1));
@@ -1712,12 +1814,12 @@
     $("orderNext").addEventListener("click", () => changeOrderPage(1));
     window.addEventListener("hashchange", route);
 
-    // Keyboard: 1–7 jump to a section, "/" focuses the section's search.
+    // Keyboard: 1–8 jump to a section, "/" focuses the section's search.
     document.addEventListener("keydown", e => {
       if (!me || e.ctrlKey || e.metaKey || e.altKey) return;
       const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
       if (typing || $("dlg").open || $("drawer").open) return;
-      if (e.key >= "1" && e.key <= "7") { location.hash = "#" + SECTIONS[Number(e.key) - 1]; }
+      if (e.key >= "1" && e.key <= "8") { location.hash = "#" + SECTIONS[Number(e.key) - 1]; }
       else if (e.key === "/") {
         const search = document.querySelector(`section[data-section="${currentSection()}"] [data-search]`);
         if (search) { e.preventDefault(); search.focus(); }

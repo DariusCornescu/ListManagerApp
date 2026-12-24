@@ -12,7 +12,7 @@ from .auth import resolve_token_user
 from .config import parse_cors_origins, settings
 from .limiting import limiter
 from .logging_setup import configure_logging
-from .routers import admin, auth, catalog, crashes, inventory, presence, sessions, speech, stats, teams
+from .routers import admin, alias_suggestions, auth, catalog, crashes, inventory, match_metrics, presence, sessions, speech, stats, teams
 from .websocket_manager import manager
 
 
@@ -63,6 +63,8 @@ for router in (
     presence.router,
     speech.router,
     inventory.router,
+    match_metrics.router,
+    alias_suggestions.router,
 ):
     app.include_router(router)
 
@@ -84,6 +86,9 @@ def startup_event():
 
     from .crash_retention import purge_at_startup as purge_old_crash_reports
     purge_old_crash_reports()
+
+    from .match_metrics_retention import purge_at_startup as purge_old_match_metrics
+    purge_old_match_metrics()
 
     logger.info("Startup complete!")
 

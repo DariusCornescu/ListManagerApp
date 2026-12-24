@@ -81,6 +81,44 @@ class Product(Base):
     created_at = Column(DateTime, default=func.now())
     distributor = relationship("Distributor", back_populates="products")
 
+class AliasSuggestion(Base):
+    """A spoken phrase that someone matched to a product by hand.
+
+    It becomes an alias only once an admin approves it, because anyone may register.
+    """
+
+    __tablename__ = "alias_suggestions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    # A suggestion means nothing without its product, so it goes with it.
+    product_id = Column(Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    phrase = Column(String(80), nullable=False)
+    # The phrase without diacritics, as the phone's ranker compares it.
+    phrase_key = Column(String(80), nullable=False)
+    status = Column(String(10), nullable=False, default="pending", index=True)  # pending | approved | rejected
+    user_count = Column(Integer, nullable=False, default=0)
+    first_suggested_at = Column(DateTime, nullable=False, default=func.now())
+    last_suggested_at = Column(DateTime, nullable=False, default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("product_id", "phrase_key", name="uq_alias_suggestions_product_id_phrase_key"),
+    )
+
+
+class AliasSuggestionUser(Base):
+    """Who suggested what, so that one person counts once."""
+
+    __tablename__ = "alias_suggestion_users"
+
+    # CASCADE on both: deleting an account or a suggestion must never be blocked by a vote.
+    suggestion_id = Column(
+        Integer, ForeignKey("alias_suggestions.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+
+
 class Team(Base):
     __tablename__ = "teams"
 
@@ -232,6 +270,31 @@ class CrashReport(Base):
     signature = Column(String(64), nullable=True, index=True)
     # Indexed for the retention purge and the per-day admin charts.
     created_at = Column(DateTime, default=func.now(), index=True)
+
+
+class MatchMetricBatch(Base):
+    """Voice-matching quality counters sent by one phone for one stretch of use.
+
+    Counts only: no transcript, product name or user is stored. Rows older than
+    MATCH_METRICS_RETENTION_DAYS are deleted (see app/match_metrics_retention.py).
+    """
+
+    __tablename__ = "match_metric_batches"
+
+    id = Column(Integer, primary_key=True, index=True)
+    # Chosen by the phone, so a retried upload is counted once.
+    batch_id = Column(String(36), nullable=False, unique=True, index=True)
+    app_version = Column(String(50), nullable=True)
+    auto_add = Column(Integer, nullable=False, default=0)
+    auto_add_undo = Column(Integer, nullable=False, default=0)
+    review_shown = Column(Integer, nullable=False, default=0)
+    review_selected_first = Column(Integer, nullable=False, default=0)
+    review_selected_second = Column(Integer, nullable=False, default=0)
+    review_selected_third = Column(Integer, nullable=False, default=0)
+    review_selected_other = Column(Integer, nullable=False, default=0)
+    review_dismissed = Column(Integer, nullable=False, default=0)
+    unknown_count = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, nullable=False, default=func.now(), index=True)
 
 
 class Inventory(Base):
