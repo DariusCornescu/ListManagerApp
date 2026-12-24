@@ -14,9 +14,11 @@ import com.darius.listmanager.data.usecase.PrePdfCheckResult
 import com.darius.listmanager.data.usecase.PrePdfSummary
 import com.darius.listmanager.data.usecase.PreparePrePdfCheckUseCase
 import com.darius.listmanager.data.workspace.SessionEvents
+import com.darius.listmanager.data.workspace.Workspace
 import com.darius.listmanager.data.workspace.WorkspaceManager
 import com.darius.listmanager.data.workspace.WorkspaceSessionResolver
 import com.darius.listmanager.sync.SyncService
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,7 +41,13 @@ data class SessionUiState(
     val workspaceName: String = "Personal",
 )
 
-class SessionViewModel(application: Application) : AndroidViewModel(application) {
+class SessionViewModel internal constructor(
+    application: Application,
+    private val resolveWorkspace: suspend (Workspace) -> WorkspaceSessionResolver.ResolveResult,
+) : AndroidViewModel(application) {
+    constructor(application: Application) :
+        this(application, WorkspaceSessionResolver(AppDatabase.getInstance(application))::resolve)
+
     private val database = AppDatabase.getInstance(application)
     private val pendingOperationRepo = PendingOperationRepository(database.pendingOperationDao())
     private val sessionRepository = SessionRepository(
@@ -49,7 +57,6 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     private val pdfRepository = PdfRepository(application)
     private val generatePdfsUseCase = GeneratePdfsUseCase(sessionRepository, pdfRepository)
     private val workspaceManager = WorkspaceManager.getInstance(application)
-    private val resolver = WorkspaceSessionResolver(database)
     private val syncService = SyncService(application, database)
     private val preparePrePdfCheckUseCase = PreparePrePdfCheckUseCase(
         sessionRepository = sessionRepository,
@@ -57,7 +64,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         unknownDao = database.unknownDao(),
         pendingOperationDao = database.pendingOperationDao(),
         syncPendingOperations = syncService::syncPendingOperations,
-        resolveWorkspace = resolver::resolve,
+        resolveWorkspace = resolveWorkspace,
     )
 
     private val _uiState = MutableStateFlow(SessionUiState())
@@ -79,6 +86,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
 
     private fun observeWorkspace() {
         viewModelScope.launch {
+            var shown: Triple<Workspace, Long?, Boolean>? = null
             combine(
                 workspaceManager.currentWorkspace,
                 reloadTrigger,
@@ -86,14 +94,23 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                 AuthState.isLoggedIn,
             ) { workspace, _, userId, isLoggedIn ->
                 Triple(workspace, userId, isLoggedIn)
-            }.collectLatest { (workspace, userId, isLoggedIn) ->
-                currentSessionId = null
-                _uiState.value = _uiState.value.copy(
-                    isLoading = true,
-                    workspaceName = workspace.displayName,
-                    items = emptyList(),
-                    error = null,
-                )
+            }.collectLatest { requested ->
+                val (workspace, userId, isLoggedIn) = requested
+                // A refresh runs on every return to the app and can wait half a minute for
+                // the server, so a list that is still open stays on screen and editable.
+                val openSessionId = currentSessionId?.takeIf {
+                    requested == shown && database.sessionDao().getById(it)?.isActive == true
+                }
+                shown = requested
+                if (openSessionId == null) {
+                    currentSessionId = null
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = true,
+                        workspaceName = workspace.displayName,
+                        items = emptyList(),
+                        error = null,
+                    )
+                }
                 // A fresh login has a token before /auth/me returns its stable
                 // account id. Wait for that identity instead of opening the
                 // previous account's cache under a temporary guest scope.
@@ -101,7 +118,11 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                 try {
                     // Best effort: align with the server session for this
                     // workspace. Offline falls back to the local cache.
-                    when (resolver.resolve(workspace)) {
+                    val resolved = coroutineScope {
+                        val stillShown = openSessionId?.let { launch { showItems(it) } }
+                        resolveWorkspace(workspace).also { stillShown?.cancel() }
+                    }
+                    when (resolved) {
                         is WorkspaceSessionResolver.ResolveResult.AccessLost -> {
                             workspaceManager.fallbackToPersonal()
                             return@collectLatest // flow re-emits with Personal
@@ -110,15 +131,19 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                     }
                     val session = sessionRepository.getOrCreateActiveSession(workspace.teamIdOrNull)
                     currentSessionId = session.id
-                    sessionRepository.getSessionItemsFlow(session.id).collect { items ->
-                        _uiState.value = _uiState.value.copy(items = items, isLoading = false, error = null)
-                    }
+                    showItems(session.id)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     _uiState.value = _uiState.value.copy(isLoading = false, error = e.message)
                 }
             }
+        }
+    }
+
+    private suspend fun showItems(sessionId: Long) {
+        sessionRepository.getSessionItemsFlow(sessionId).collect { items ->
+            _uiState.value = _uiState.value.copy(items = items, isLoading = false, error = null)
         }
     }
 
