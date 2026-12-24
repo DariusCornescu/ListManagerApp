@@ -55,10 +55,14 @@ class MicrophoneLifecycleUiTest {
             shadowOf(Looper.getMainLooper()).idle()
             !SessionWriteCoordinator.mutex.isLocked
         }
+        // Left open, its finalizer runs after Robolectric has freed the native connection
+        // and crashes the test JVM.
+        AppDatabase.getInstance(app).close()
+        forgetDatabase()
     }
 
     /** The database singleton outlives a Robolectric test, its SQLite connection does not. */
-    @Before fun forgetDatabaseFromEarlierTests() {
+    @Before fun forgetDatabase() {
         AppDatabase::class.java.getDeclaredField("INSTANCE").apply { isAccessible = true }.set(null, null)
     }
 
