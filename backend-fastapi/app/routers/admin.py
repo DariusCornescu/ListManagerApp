@@ -73,6 +73,21 @@ async def import_catalog(
         unchanged=result.unchanged,
         committed=result.committed,
         errors=[schemas.ImportRowErrorDTO(line=e.line, reason=e.reason) for e in result.errors],
+        changes=[
+            schemas.ImportChangeDTO(
+                line=c.line,
+                action=c.action,
+                distributor=c.distributor,
+                product_name=c.product_name,
+                changed_fields=c.changed_fields,
+                old_aliases=c.old_aliases,
+                new_aliases=c.new_aliases,
+                old_price=c.old_price,
+                new_price=c.new_price,
+            )
+            for c in result.changes
+        ],
+        changes_truncated=result.changes_truncated,
     )
 
 

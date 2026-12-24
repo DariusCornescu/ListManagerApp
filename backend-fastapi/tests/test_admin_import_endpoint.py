@@ -85,3 +85,34 @@ def test_oversize_rejected(client, admin_headers, monkeypatch):
         headers=admin_headers,
     )
     assert resp.status_code == status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+
+
+def test_dry_run_includes_field_changes_and_preserves_omitted_columns(client, admin_headers):
+    # Commit initial catalog with aliases and prices
+    first = client.post(
+        "/api/admin/catalog/import",
+        files=_files(),
+        params={"dry_run": "false"},
+        headers=admin_headers,
+    )
+    assert first.status_code == status.HTTP_200_OK
+
+    # Price-only CSV preview shows price diff without wiping aliases
+    price_only = b"distributor,product_name,price\nMetro,Milk,6.75\n"
+    preview = client.post(
+        "/api/admin/catalog/import",
+        files=_files(content=price_only),
+        params={"dry_run": "true"},
+        headers=admin_headers,
+    )
+    assert preview.status_code == status.HTTP_200_OK
+    body = preview.json()
+    assert body["updated"] == 1
+    assert body["committed"] is False
+    assert len(body["changes"]) == 1
+    assert body["changes"][0]["action"] == "updated"
+    assert body["changes"][0]["changed_fields"] == ["price"]
+    assert body["changes"][0]["old_price"] == "5.00"
+    assert body["changes"][0]["new_price"] == "6.75"
+    assert body["changes"][0]["old_aliases"] == "lapte"
+    assert body["changes"][0]["new_aliases"] == "lapte"

@@ -141,3 +141,78 @@ def test_update_replay_is_acknowledged_after_completion_but_new_writes_are_not(
         json={**update, "version": first.json()["version"], "idempotency_key": "new-write"},
     )
     assert new_write.status_code == 400
+
+
+def test_offline_team_session_create_returns_existing_active_team_session(
+    client,
+    auth_headers,
+    team_member_headers,
+    team,
+    team_session,
+    team_session_item,
+    db_session,
+):
+    """A teammate replaying an offline team session create must join the live
+    team list instead of retiring it without a PDF."""
+    resp = client.post(
+        "/api/session/create",
+        headers=team_member_headers,
+        json={
+            "name": "Offline Team List",
+            "team_id": team.id,
+            "client_uuid": "33333333-3333-3333-3333-333333333333",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["id"] == team_session.id
+    assert body["is_active"] is True
+    assert body["team_id"] == team.id
+
+    db_session.expire_all()
+    sessions = (
+        db_session.query(models.GlobalSession)
+        .filter(models.GlobalSession.team_id == team.id)
+        .all()
+    )
+    assert len(sessions) == 1
+    assert sessions[0].id == team_session.id
+    assert sessions[0].is_active is True
+
+    # Existing teammate items are still intact on the active team list.
+    items = client.get(
+        f"/api/session/{team_session.id}/items", headers=auth_headers
+    ).json()
+    assert len(items) == 1
+    assert items[0]["id"] == team_session_item.id
+    assert items[0]["quantity"] == team_session_item.quantity
+
+
+def test_team_session_create_makes_new_session_after_previous_completes(
+    client,
+    auth_headers,
+    team_member_headers,
+    team,
+    team_session,
+    team_session_item,
+):
+    """Once the active team session is completed, creating a new team session succeeds."""
+    completed = client.post(
+        f"/api/session/{team_session.id}/complete", headers=auth_headers
+    )
+    assert completed.status_code == 200
+
+    created = client.post(
+        "/api/session/create",
+        headers=team_member_headers,
+        json={
+            "name": "Next Team List",
+            "team_id": team.id,
+            "client_uuid": "44444444-4444-4444-4444-444444444444",
+        },
+    )
+    assert created.status_code == 200
+    body = created.json()
+    assert body["id"] != team_session.id
+    assert body["is_active"] is True
+    assert body["team_id"] == team.id

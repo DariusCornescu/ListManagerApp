@@ -16,11 +16,26 @@ internal class SessionPromotion(private val database: AppDatabase) {
         localSessionId: Long,
         accountUserId: Long,
         dto: GlobalSessionDTO,
+        requestedClientUuid: String,
+        createOperationId: Long,
     ) = database.withTransaction {
         val sessions = database.sessionDao()
         val items = database.sessionItemDao()
         val pending = database.pendingOperationDao()
         val local = sessions.getById(localSessionId)
+
+        // The server stores our UUID on a session it creates for us. Any other UUID on a
+        // team session means it handed back the list the teammates already have open.
+        val joinedTeamList = dto.team_id != null && dto.client_uuid != requestedClientUuid
+        if (joinedTeamList) {
+            val alreadyOrdered = detachFromTeamList(localSessionId, accountUserId)
+            if (alreadyOrdered) {
+                // Its PDFs are out, so sending the items again would order them twice, and
+                // completing would close the teammates' list. The local copy stays, inactive.
+                pending.markAsCompleted(createOperationId)
+                return@withTransaction
+            }
+        }
 
         if (local != null && local.id != dto.id) {
             // The UUID is unique. Release it from the temporary row before
@@ -38,10 +53,22 @@ internal class SessionPromotion(private val database: AppDatabase) {
                     } else {
                         SessionEntity.TEAM_SHARED_ACCOUNT_ID
                     },
-                    clientUuid = dto.client_uuid ?: local.clientUuid,
+                    clientUuid = dto.client_uuid,
                 )
             )
-            items.moveToSession(localSessionId, dto.id)
+            // When an offline team session joins an already-active server session,
+            // both sessions may already hold rows for the same product. Merge
+            // overlapping products instead of failing on the unique (sessionId, productId) index.
+            val targetByProduct = items.getItems(dto.id).associateBy { it.productId }
+            for (localItem in items.getItems(localSessionId)) {
+                val existingTarget = targetByProduct[localItem.productId]
+                if (existingTarget != null) {
+                    items.update(existingTarget.copy(quantity = existingTarget.quantity + localItem.quantity))
+                    items.deleteById(localItem.id)
+                } else {
+                    items.update(localItem.copy(sessionId = dto.id))
+                }
+            }
         } else if (sessions.getById(dto.id) == null) {
             sessions.upsert(
                 SessionEntity(
@@ -88,5 +115,56 @@ internal class SessionPromotion(private val database: AppDatabase) {
         }
 
         if (local != null && local.id != dto.id) sessions.deleteById(localSessionId)
+        // Same transaction, so a crash cannot replay the creation after the queue was rewritten.
+        pending.markAsCompleted(createOperationId)
+    }
+
+    /**
+     * Reduces the offline session's queue to what may touch a list other people use: one add
+     * per product, with the quantity the phone ended up with. Clearing, removing or setting a
+     * quantity was meant for the offline list only.
+     *
+     * Returns true, with nothing left to send, when the offline session was already completed.
+     */
+    private suspend fun detachFromTeamList(localSessionId: Long, accountUserId: Long): Boolean {
+        val pending = database.pendingOperationDao()
+        val queued = pending.getUnfinishedForUser(accountUserId).mapNotNull { operation ->
+            runCatching { json.decodeFromString<OperationData>(operation.operationData) }
+                .getOrNull()?.let { operation to it }
+        }
+        val completed = queued.any { (_, data) ->
+            data is OperationData.CompleteSession && data.sessionId == localSessionId
+        }
+        val remaining = database.sessionItemDao().getItems(localSessionId)
+            .associate { it.productId to it.quantity }
+            .toMutableMap()
+        val offlineItemIds = mutableSetOf<Long>()
+
+        for ((operation, data) in queued) {
+            when (data) {
+                is OperationData.AddSessionItem -> if (data.sessionId == localSessionId) {
+                    operation.resourceId?.let(offlineItemIds::add)
+                    val quantity = if (completed) null else remaining.remove(data.productId)
+                    if (quantity == null) {
+                        pending.deleteById(operation.id)
+                    } else {
+                        // Never sent: it was waiting behind the creation, so its key is unused.
+                        pending.update(
+                            operation.copy(operationData = json.encodeToString<OperationData>(data.copy(quantity = quantity)))
+                        )
+                    }
+                }
+                is OperationData.UpdateSessionItem ->
+                    if (data.itemId in offlineItemIds) pending.deleteById(operation.id)
+                is OperationData.DeleteSessionItem ->
+                    if (data.itemId in offlineItemIds) pending.deleteById(operation.id)
+                is OperationData.ClearSession ->
+                    if (data.sessionId == localSessionId) pending.deleteById(operation.id)
+                is OperationData.CompleteSession ->
+                    if (data.sessionId == localSessionId) pending.deleteById(operation.id)
+                else -> Unit
+            }
+        }
+        return completed
     }
 }

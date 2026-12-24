@@ -5,6 +5,60 @@ Newest entries on top.
 
 ---
 
+## 2026-12-24 - Offline team lists no longer touch the teammates' list (EX-176)
+
+Follow-up on `fix/p1-data-loss-protections`, with `origin/development` (`c2fec65`) merged in.
+
+**Problem**
+- Since `ce0ed31`, creating a team session returns the list the team already has open. The phone
+  then moved its whole offline queue onto that list. If the offline list had already gone to PDF,
+  the queued completion closed the teammates' list, without their products in any PDF. A queued
+  clear, quantity change or removal also hit their rows.
+
+**Changed** (`SessionPromotion.kt`, `SyncService.kt`)
+- A returned team session whose `client_uuid` is not ours is a list someone else opened.
+- Offline list still open: its queue becomes one add per product, with the final quantity.
+- Offline list already completed: nothing is sent, because its PDFs are out. The local copy stays
+  on the phone, inactive.
+- The creation is marked done in the same transaction, so a crash cannot replay it.
+
+**Checked**
+- Two new tests in `SessionSyncRecoveryTest`. Both fail without the fix.
+- Backend: 457 passed, 13 skipped (PostgreSQL suites, which run in CI).
+
+**Open questions**
+- An offline order that was completed this way is not recorded on the server. Recording it as its
+  own completed session needs an API addition; worth deciding with order history (`EX-191`).
+- Phones on an older app version still replay the old way until they update.
+
+---
+
+## 2026-12-14 - Linear backlog sync + P1 data-loss protections (fix/p1-data-loss-protections)
+
+Based on `origin/development` at `64bfb7b`.
+
+**Changed**
+- Linear (`ex-dario` / `List-Manager App`): published project document *ONNX Research & Application Improvement Roadmap (2026-12)*, created prioritized issues `EX-174`–`EX-195` across existing milestones (`T1`–`T4`, `Experiments`, `Roadmap — parked`), and added linked research notes on `EX-38` and `EX-19`.
+- **EX-175** (`e71f8c8`): `CrashLoopGuard.onAppStart()` now checks SQLite integrity and clears only re-syncable cache tables (`product_embeddings`, server-mirrored `sessions`/`session_items`, unreferenced `products`/`distributors`, and `catalog_sync` ETags) while preserving `pending_operations`, `unknown_products`, `needs_review`, `inventory_items`, and offline negative-id sessions; falls back to `deleteDatabase` only when SQLite itself is corrupt. Excluded `sync_prefs.xml` and `crash_loop_guard.xml` in `backup_rules.xml` and `data_extraction_rules.xml`, and made `SyncService` reset unreadable encrypted prefs instead of crash-looping.
+- **EX-177** (`75d8fcf`): `services/catalog_import.py` now records present CSV headers so omitted `aliases` / `price` columns preserve existing product values on upsert; added strict `_parse_price` supporting Romanian/English decimals and explicit thousands (`1.234,50`, `1,234.50`) while rejecting ambiguous single-separator 3-digit groups (`1,234`, `1.234`) instead of truncating them to `1.23`. Added backwards-compatible `changes` / `changes_truncated` preview to `ImportResultDTO` and rendered field diffs in `admin.html`.
+- **EX-176** (`ce0ed31`): `POST /api/session/create` with `team_id` now locks the team row (`sync_ops.lock_team`) and returns any existing active team session instead of retiring the team's live list. Updated `SessionPromotion.kt` on Android to merge overlapping `(sessionId, productId)` rows safely when an offline team session joins an already-active server session.
+- **EX-174** (`ad74506`): added `PreparePrePdfCheckUseCase` and a pre-PDF verification bottom sheet in `SessionScreen` / `SessionViewModel` that pushes queued ops, pulls remote updates, shows totals per distributor, and warns on sync failures, conflicts, `Needs Review`, and `Unknown` items before generating PDFs and closing the session. Updated `WorkspaceSessionResolver` so a queued `COMPLETE_SESSION` prevents `refresh()` from reactivating the completed session locally.
+
+**Checked**
+- Backend (`pytest` with local basetemp): `457 passed, 13 skipped` (PostgreSQL-only suites skipped locally; `test_migrations.py` and `test_logging.py` green).
+- Android (`.\gradlew testDebugUnitTest`): `493 run, 0 failed, 0 errors, 4 skipped` (59 suites).
+- Android (`.\gradlew lintPreview`): 0 new lint errors in changed files (only existing local `local.properties` `PropertyEscape` on Windows).
+
+**Next**
+- Push `fix/p1-data-loss-protections`, open a PR to `development`, and verify on a real device (including two-phone team check for `EX-176` and pre-PDF check for `EX-174`).
+- Continue in recommended order: `EX-178` (stop microphone on `ON_STOP` + bounded recognizer retries), `EX-180` (match-quality telemetry), `EX-181` (learn aliases from Review), `EX-182` (voice matching fixes), then `EX-183` (ONNX integration fixes).
+
+**Open questions**
+- Confirm privacy policy for collecting real Review choices toward the 100–200 dictation corpus (`EX-19`).
+- Confirm whether per-distributor PDFs go to suppliers or serve as internal pick lists (`EX-192`), and whether open registration should stay enabled (`EX-186`).
+
+---
+
 ## 2026-11-16 - CI/CD adapted from the KlusAI webos pipeline (ci/adapt-webos-pipeline)
 
 Based on `origin/development` at `79af404`. ListManager's CI already used the core webos design:

@@ -97,10 +97,21 @@ async def create_session(
     if team_id is not None:
         # Caller must be a member of the team (404 otherwise).
         authz.require_team_member(team_id, current_user, db)
-        # Deactivate only this team's other active sessions.
-        db.query(models.GlobalSession).filter(
-            models.GlobalSession.team_id == team_id
-        ).update({"is_active": False})
+        # Serialize team session creation so two devices (or an offline phone
+        # catching up) cannot retire a live list another teammate is using.
+        sync_ops.lock_team(db, team_id)
+        active_team_session = (
+            db.query(models.GlobalSession)
+            .filter(
+                models.GlobalSession.team_id == team_id,
+                models.GlobalSession.is_active == True,
+            )
+            .order_by(models.GlobalSession.created_at.desc(), models.GlobalSession.id.desc())
+            .first()
+        )
+        if active_team_session is not None:
+            db.rollback()
+            return active_team_session
         new_session = models.GlobalSession(
             name=session_data.name,
             is_active=True,

@@ -40,18 +40,30 @@ class SyncService(
         currentUserId,
     )
 
-    private val prefs: SharedPreferences by lazy {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
+    private val prefs: SharedPreferences by lazy { openEncryptedPrefs(context.applicationContext) }
 
-        EncryptedSharedPreferences.create(
-            context,
-            "sync_prefs",
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
+    private fun openEncryptedPrefs(appContext: Context): SharedPreferences {
+        fun create(): SharedPreferences {
+            val masterKey = MasterKey.Builder(appContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return EncryptedSharedPreferences.create(
+                appContext,
+                PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
+        return try {
+            create()
+        } catch (e: Exception) {
+            // Backup restore or Keystore reset can leave an unreadable ciphertext file.
+            // Resetting only the token prefs avoids a startup crash loop without touching local Room work.
+            Log.w(TAG, "Encrypted sync_prefs unreadable (${e.javaClass.simpleName}); resetting token store", e)
+            appContext.deleteSharedPreferences(PREFS_NAME)
+            create()
+        }
     }
 
     // Sync status flow
@@ -60,6 +72,7 @@ class SyncService(
 
     companion object {
         private const val TAG = "SyncService"
+        private const val PREFS_NAME = "sync_prefs"
         private const val PREF_USER_ID = "authenticated_user_id"
         private const val PREF_REFRESH_TOKEN = "refresh_token"
         const val VERSION_CONFLICT_MESSAGE = "Version conflict - item was modified by another user"
@@ -313,6 +326,8 @@ class SyncService(
                 localSessionId = data.localSessionId,
                 accountUserId = owner,
                 dto = dto,
+                requestedClientUuid = data.clientUuid,
+                createOperationId = operation.id,
             )
             SyncResult.Success(resourceId = dto.id)
         } else if (response.isSuccessful) {

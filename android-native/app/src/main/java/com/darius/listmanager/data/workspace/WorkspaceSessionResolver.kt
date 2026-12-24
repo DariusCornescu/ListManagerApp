@@ -37,16 +37,20 @@ class WorkspaceSessionResolver(
     suspend fun resolve(workspace: Workspace): ResolveResult {
         val teamId = workspace.teamIdOrNull
         val accountUserId = currentUserId() ?: SessionEntity.GUEST_ACCOUNT_ID
-        val hasOfflineCreation = database.pendingOperationDao()
-            .getUnfinishedForUser(accountUserId)
-            .any { operation ->
-                val data = runCatching {
-                    Json { ignoreUnknownKeys = true }
-                        .decodeFromString<OperationData>(operation.operationData)
-                }.getOrNull()
-                data is OperationData.CreateSession && data.teamId == teamId
-            }
+        val unfinished = database.pendingOperationDao().getUnfinishedForUser(accountUserId)
+        val decodedOps = unfinished.mapNotNull { operation ->
+            runCatching {
+                operationJson.decodeFromString<OperationData>(operation.operationData)
+            }.getOrNull()
+        }
+        val hasOfflineCreation = decodedOps.any { data ->
+            data is OperationData.CreateSession && data.teamId == teamId
+        }
         if (hasOfflineCreation) return ResolveResult.Offline
+        val pendingCompletionIds = decodedOps
+            .filterIsInstance<OperationData.CompleteSession>()
+            .map { it.sessionId }
+            .toSet()
         return try {
             var response = api.getActiveSession(teamId)
 
@@ -61,6 +65,11 @@ class WorkspaceSessionResolver(
                 response.isSuccessful -> {
                     val dto = response.body() ?: run {
                         Log.e(TAG, "resolve: 2xx but null body")
+                        return ResolveResult.Offline
+                    }
+                    // If this phone already completed the session locally and the
+                    // COMPLETE_SESSION op is still queued, never reactivate it.
+                    if (dto.id in pendingCompletionIds) {
                         return ResolveResult.Offline
                     }
                     database.sessionDao().activateServerSession(
@@ -113,5 +122,8 @@ class WorkspaceSessionResolver(
     private suspend fun refreshCatalog(): Boolean =
         catalogRefresher.refresh() != CatalogRefresher.Result.Failed
 
-    private companion object { const val TAG = "WorkspaceSessionResolver" }
+    private companion object {
+        const val TAG = "WorkspaceSessionResolver"
+        val operationJson = Json { ignoreUnknownKeys = true }
+    }
 }

@@ -42,7 +42,7 @@ class ListManagerApp : Application() {
         if (selfHealed) {
             android.widget.Toast.makeText(
                 this,
-                "Aplicația s-a recuperat după erori repetate — datele locale au fost resetate",
+                "Aplicația s-a recuperat după erori repetate — cache-ul local a fost resetat",
                 android.widget.Toast.LENGTH_LONG
             ).show()
         }
