@@ -23,6 +23,18 @@ enum class LoopAction {
  * Android framework.
  */
 object ListeningLoopPolicy {
+    /** Retries in a row allowed before the loop gives up. */
+    const val MAX_RETRIES = 5
+    private const val FIRST_RETRY_DELAY_MILLIS = 300L
+
+    /**
+     * Wait before retry number [attempt] (1-based), doubling each time, or null
+     * once the limit is passed. The caller restarts the count after a result or
+     * silence, but not at ready-for-speech, which also comes before a network error.
+     */
+    fun retryDelayMillis(attempt: Int): Long? =
+        if (attempt > MAX_RETRIES) null else FIRST_RETRY_DELAY_MILLIS shl (attempt - 1)
+
     fun decide(event: RecognizerEvent, wantListening: Boolean): LoopAction {
         if (!wantListening) return LoopAction.STOP
         return when (event) {

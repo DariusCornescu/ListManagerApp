@@ -28,6 +28,7 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
     private val sessionGate = RecognitionSessionGate()
     @Volatile
     private var endOfSpeechAt: Long? = null
+    private var retryCount = 0
 
     private val recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -49,6 +50,7 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
 
         mainHandler.removeCallbacksAndMessages(null)
         val generation = sessionGate.start()
+        retryCount = 0
         beginRecognition(generation)
     }
 
@@ -93,12 +95,26 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
     ) {
         if (!sessionGate.isCurrent(generation)) return
         when (ListeningLoopPolicy.decide(event, wantListening = true)) {
-            LoopAction.RESTART -> mainHandler.post {
-                if (sessionGate.isCurrent(generation)) beginRecognition(generation)
+            LoopAction.RESTART -> {
+                // A result or silence shows that the recognizer works.
+                retryCount = 0
+                mainHandler.post {
+                    if (sessionGate.isCurrent(generation)) beginRecognition(generation)
+                }
             }
-            LoopAction.RETRY_SOON -> mainHandler.postDelayed({
-                if (sessionGate.isCurrent(generation)) beginRecognition(generation)
-            }, 300)
+            LoopAction.RETRY_SOON -> {
+                val delayMillis = ListeningLoopPolicy.retryDelayMillis(++retryCount)
+                if (delayMillis == null) {
+                    sessionGate.stopIfCurrent(generation)
+                    _speechState.value = SpeechState.Error(
+                        "Recunoașterea vocală nu răspunde. Verifică internetul și apasă din nou microfonul."
+                    )
+                } else {
+                    mainHandler.postDelayed({
+                        if (sessionGate.isCurrent(generation)) beginRecognition(generation)
+                    }, delayMillis)
+                }
+            }
             LoopAction.STOP -> {
                 if (errorMessage != null && sessionGate.isCurrent(generation)) {
                     // Fatal error while the user still wanted to listen: surface it.

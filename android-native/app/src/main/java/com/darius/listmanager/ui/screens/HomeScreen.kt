@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.darius.listmanager.ui.components.AppIconButton
 import com.darius.listmanager.ui.components.AppTopBar
@@ -66,6 +67,11 @@ fun HomeScreen(
         } else {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
+    }
+
+    // The microphone never outlives the screen: background, navigation away, rotation.
+    LifecycleStartEffect(viewModel) {
+        onStopOrDispose { viewModel.stopListening() }
     }
 
     // Show message as snackbar when it changes

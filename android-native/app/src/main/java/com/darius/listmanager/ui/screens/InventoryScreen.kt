@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.darius.listmanager.data.local.entity.InventoryItemEntity
 import com.darius.listmanager.data.speech.SpeechState
@@ -79,6 +80,11 @@ fun InventoryScreen(
         } else {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
+    }
+
+    // The microphone never outlives the screen: background, navigation away, rotation.
+    LifecycleStartEffect(viewModel) {
+        onStopOrDispose { viewModel.stopListening() }
     }
 
     LaunchedEffect(uiState.message) {
