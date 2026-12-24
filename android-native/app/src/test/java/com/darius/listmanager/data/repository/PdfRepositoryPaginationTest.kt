@@ -1,51 +1,70 @@
 package com.darius.listmanager.data.repository
 
+import com.darius.listmanager.data.repository.PdfLayout.Document
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PdfRepositoryPaginationTest {
 
     @Test
-    fun maxRowsPerPage_firstPageCarriesDocumentHeader() {
-        assertEquals(20, PdfRepository.maxRowsPerPage(firstPage = true))
-        assertEquals(23, PdfRepository.maxRowsPerPage(firstPage = false))
+    fun contentStopsClearOfTheFooterText() {
+        // the footer is 10pt text, so its glyphs start about 10pt above the baseline
+        assertTrue(PdfLayout.CONTENT_BOTTOM <= PdfLayout.FOOTER_BASELINE - 20f)
     }
 
     @Test
-    fun totalRowFits_untilItWouldEnterTheFooterBand() {
-        assertTrue(PdfRepository.totalRowFits(rowsOnPage = 18, firstPage = true))
-        assertFalse(PdfRepository.totalRowFits(rowsOnPage = 19, firstPage = true))
-        assertTrue(PdfRepository.totalRowFits(rowsOnPage = 22, firstPage = false))
-        assertFalse(PdfRepository.totalRowFits(rowsOnPage = 23, firstPage = false))
-        assertTrue(PdfRepository.totalRowFits(rowsOnPage = 0, firstPage = false))
+    fun noRowOrTotalCrossesTheFooterAndNoItemIsLost() {
+        for (document in Document.entries) {
+            for (count in 0..200) {
+                val pages = PdfLayout.paginate(document, count)
+                val label = "$document with $count items"
+
+                var next = 0
+                pages.forEachIndexed { index, page ->
+                    assertEquals(label, index + 1, page.number)
+                    assertEquals(label, next, page.firstItem)
+                    next += page.rowCount
+                    val tableBottom = page.rowTop(page.rowCount)
+                    assertTrue("$label: rows end at $tableBottom", tableBottom <= PdfLayout.CONTENT_BOTTOM)
+                    if (index < pages.lastIndex) {
+                        assertNull(label, page.totalTop)
+                    } else {
+                        val totalTop = page.totalTop
+                        assertNotNull(label, totalTop)
+                        assertTrue("$label: total overlaps the rows", totalTop!! >= tableBottom)
+                        assertTrue(
+                            "$label: total ends at ${totalTop + PdfLayout.ROW_HEIGHT}",
+                            totalTop + PdfLayout.ROW_HEIGHT <= PdfLayout.CONTENT_BOTTOM
+                        )
+                    }
+                }
+                assertEquals(label, count, next)
+            }
+        }
     }
 
     @Test
-    fun countPages_emptyListIsOnePage() {
-        assertEquals(1, PdfRepository.countPages(0))
+    fun orderPageBreaks() {
+        assertEquals(listOf(0), rows(Document.ORDER, 0))
+        assertEquals(listOf(17), rows(Document.ORDER, 17))
+        assertEquals(listOf(18, 0), rows(Document.ORDER, 18))
+        assertEquals(listOf(18, 1), rows(Document.ORDER, 19))
+        assertEquals(listOf(18, 2), rows(Document.ORDER, 20))
+        assertEquals(listOf(18, 21), rows(Document.ORDER, 39))
+        assertEquals(listOf(18, 22, 0), rows(Document.ORDER, 40))
+        assertEquals(listOf(18, 23, 4), rows(Document.ORDER, 45))
     }
 
     @Test
-    fun countPages_onePageWhileTotalRowStillFits() {
-        assertEquals(1, PdfRepository.countPages(1))
-        assertEquals(1, PdfRepository.countPages(18))
+    fun inventoryFitsOneMoreRowUnderItsShorterHeader() {
+        assertEquals(listOf(18), rows(Document.INVENTORY, 18))
+        assertEquals(listOf(19, 0), rows(Document.INVENTORY, 19))
+        assertEquals(listOf(19, 1), rows(Document.INVENTORY, 20))
     }
 
-    @Test
-    fun countPages_continuationPagesFitMoreRows() {
-        assertEquals(2, PdfRepository.countPages(21))
-        // 41 items = 20 on page 1 + 21 on page 2; ceil(41 / 20) would wrongly say 3
-        assertEquals(2, PdfRepository.countPages(41))
-        assertEquals(2, PdfRepository.countPages(42))
-    }
-
-    @Test
-    fun countPages_totalRowSpillsToOwnPageWhenLastPageIsFull() {
-        assertEquals(2, PdfRepository.countPages(19))
-        assertEquals(2, PdfRepository.countPages(20))
-        assertEquals(3, PdfRepository.countPages(43)) // 20 + 23 exactly, total spills
-        assertEquals(3, PdfRepository.countPages(44))
-    }
+    private fun rows(document: Document, count: Int) =
+        PdfLayout.paginate(document, count).map { it.rowCount }
 }
