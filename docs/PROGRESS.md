@@ -5,6 +5,68 @@ Newest entries on top.
 
 ---
 
+## 2026-12-24 - Mobile app round: voice, live updates, search and release build (EX-178 to EX-194)
+
+One branch per topic. All are merged except #75 and the crash recovery fix.
+
+**Merged**
+- #63: pre-PDF check, data-loss fixes and offline team lists (EX-174 to EX-177).
+- #64: server side of match counters and alias suggestions, with their admin sections (EX-180,
+  EX-181).
+- #65: PDF layout (EX-189).
+- #67: add a product by typing its name (EX-188).
+- #68: every live update arrives, and the phone catches up after a gap. The list stays usable
+  while it refreshes, and edits no longer wait for a refresh (EX-193).
+- #69: counts said before sizes, and inventory matching off the main thread (EX-182).
+- #70: the microphone stops with its screen. Recognizer errors are retried five times, with
+  growing waits, then shown (EX-178).
+- #71: catalog search ignores Romanian diacritics. Room goes from version 10 to 11;
+  the upgrade rebuilds only the search index.
+- #73: the phone reports match counters and suggests aliases from review picks (EX-180, EX-181).
+- #74: `minSdk` from 34 to 26 (EX-194).
+
+**In review**
+- #75: try its APK on a phone before merging. R8 shrinks the release build, 138.5 MB to 126.8 MB.
+  `android-native/tools/check_release_shrink.py` checks the finished APK (EX-194).
+- `fix/crash-recovery-data-loss`: crash recovery deletes the local database only when SQLite is
+  corrupt. After any other error it keeps the data and tries again on the next start.
+
+**Checked**
+- #67 to #75 merged together, before their merge: `testDebugUnitTest testReleaseUnitTest
+  lintPreview compilePreviewAndroidTestKotlin assemblePreview assembleRelease` pass, with 1135
+  tests run, 0 failed, 10 skipped. The APK check finds no problems.
+- The Room upgrade also ran on CI's API 34 emulator.
+- Not checked: nothing in this round ran on a real phone. The shrunk APK was never started.
+
+**Next**
+- Deploy the backend, so that #64 is live. Phones keep their reports until then.
+- Before the next build goes to the team, install its release APK and try login, sync, dictation,
+  PDF sharing and the update prompt. Repeat on a phone older than Android 11.
+- Two-phone check of live updates and team lists (EX-9, EX-28).
+- Send the new build to everyone soon: older versions can still close the team's list (EX-176).
+
+**Good to know when writing tests**
+- `app/src/test` also compiles for release, where `androidx.test` does not exist. Run
+  `testReleaseUnitTest` too, not only the debug variant.
+- Close every database a test opens. Otherwise its finalizer can crash the whole test JVM.
+- `ProductPickerTest.typing_searchesOnlyOnceItPauses` uses real 20 ms pauses and failed once on a
+  busy machine. Give it a test clock if it fails again.
+
+**Open questions**
+- Installing an older build over database version 11 erases the local database, unsent edits
+  included.
+- A CSV import with an `aliases` column overwrites learned aliases. Merge them instead?
+- The admin product form describes aliases as `a|b|c`, but the phone splits them on `,`.
+- One user can have any number of pending alias suggestions.
+- Scoring names and aliases more evenly finds more products, but silently picked a wrong variant in
+  one test. It needs an extra guard and a run on the real catalog.
+- An edit can still wait while other edits are being sent, because sending holds the write lock
+  across its request.
+- On Android 8 to 10, PDFs are deleted with the app. Is that acceptable?
+- Build the release APK and run the check in "Android distribute", before the APK is sent?
+
+---
+
 ## 2026-12-24 - Offline team lists no longer touch the teammates' list (EX-176)
 
 Follow-up on `fix/p1-data-loss-protections`, with `origin/development` (`c2fec65`) merged in.
