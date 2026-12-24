@@ -219,7 +219,7 @@ def check(apk: Path) -> tuple[list[str], dict[str, int], list[str]]:
         for name in re.findall(r"class\s+(\w+)\s*\([^)]*\)\s*:\s*(?:CoroutineWorker|Worker)\b", source):
             constructor(f"{package}/{name};",
                         "(Landroid/content/Context;Landroidx/work/WorkerParameters;)V", "workers")
-        for name in re.findall(r"class\s+(\w+)\s*\([^)]*\)\s*:\s*AndroidViewModel\b", source):
+        for name in re.findall(r"\bclass\s+(\w+ViewModel)\b[^{}]*\)\s*:\s*AndroidViewModel\b", source):
             constructor(f"{package}/{name};", "(Landroid/app/Application;)V", "view models")
     constructor(f"{PACKAGE}data/local/AppDatabase_Impl;", "()V", "Room databases")
     constructor("Landroidx/work/impl/WorkDatabase_Impl;", "()V", "Room databases")
