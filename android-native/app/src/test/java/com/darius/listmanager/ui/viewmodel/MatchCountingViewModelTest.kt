@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import com.darius.listmanager.data.learning.MatchLearningStore
+import com.darius.listmanager.data.learning.PendingAlias
 import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.local.entity.DistributorEntity
 import com.darius.listmanager.data.local.entity.ProductEntity
@@ -124,6 +125,10 @@ class MatchCountingViewModelTest {
         home.pickSuggestion(prompt.candidates[1])
         await { home.uiState.value.lastAdded != null }
         assertEquals(mapOf("review_shown" to 1, "review_selected_second" to 1), counts())
+        assertEquals(
+            listOf(PendingAlias(prompt.candidates[1].product.id, "surub lemn set")),
+            aliases(),
+        )
 
         // Picked by the person, so undoing it says nothing about the automatic adds.
         home.undoLastAdded()
@@ -168,7 +173,14 @@ class MatchCountingViewModelTest {
             ),
             counts(),
         )
+        // One suggestion per picked phrase; moving and dismissing suggest nothing.
+        assertEquals(
+            listOf(PendingAlias(fourth.id, "surub lemn set"), PendingAlias(first.id, "surub lemn set")),
+            aliases(),
+        )
     }
+
+    private fun aliases() = MatchLearningStore.create(app).read(USER).aliases
 
     private fun reviewRow() = com.darius.listmanager.data.local.entity.NeedsReviewEntity(
         spokenText = "surub lemn set",

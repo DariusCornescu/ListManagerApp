@@ -86,6 +86,27 @@ class MatchLearningStoreTest {
     }
 
     @Test
+    fun aPhraseIsQueuedOncePerProductAndSurvivesARestart() {
+        store().suggestAlias(7, "pâine albă")
+        store().suggestAlias(7, "Paine  alba")
+        store().suggestAlias(8, "pâine albă")
+
+        assertEquals(
+            listOf(PendingAlias(7, "pâine albă"), PendingAlias(8, "pâine albă")),
+            store().read(1).aliases,
+        )
+    }
+
+    @Test
+    fun theOldestSuggestionIsDroppedPastTheLimit() {
+        repeat(MatchLearningStore.MAX_ALIASES + 2) { store().suggestAlias(1, "fraza $it") }
+
+        val queued = store().read(1).aliases
+        assertEquals(MatchLearningStore.MAX_ALIASES, queued.size)
+        assertEquals("fraza 2", queued.first().phrase)
+    }
+
+    @Test
     fun thereIsNoBatchWithNothingCounted() {
         assertNull(store().closeBatch(1, null))
     }

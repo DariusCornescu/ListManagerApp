@@ -7,6 +7,7 @@ import com.darius.listmanager.data.learning.MatchCounter
 import com.darius.listmanager.data.learning.MatchLearningStore
 import com.darius.listmanager.data.learning.MetricsBatch
 import com.darius.listmanager.data.repository.AuthState
+import com.darius.listmanager.network.AliasSuggestionRequest
 import com.darius.listmanager.network.ListManagerApi
 import com.darius.listmanager.network.MatchMetricsRequest
 import com.darius.listmanager.network.RetrofitClient
@@ -31,6 +32,7 @@ class MatchLearningUploader(
             val userId = currentUserId() ?: return
             if (!isOnline()) return
             sendCounters(userId)
+            sendAliases(userId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -48,6 +50,15 @@ class MatchLearningUploader(
         store.markCounterAttempt(userId, time)
         if (finished(userId) { api.reportMatchMetrics(batch.toRequest()) }) {
             store.removeBatch(userId, batch.id)
+        }
+    }
+
+    /** Oldest first. The first one that has to wait ends this round. */
+    private suspend fun sendAliases(userId: Long) {
+        for (alias in store.read(userId).aliases) {
+            val request = AliasSuggestionRequest(alias.productId, alias.phrase)
+            if (!finished(userId) { api.suggestAlias(request) }) return
+            store.removeAlias(userId, alias)
         }
     }
 

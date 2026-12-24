@@ -64,3 +64,5 @@ data class MatchMetricsRequest(
     val review_dismissed: Int,
     val unknown_count: Int,
 )
+
+data class AliasSuggestionRequest(val product_id: Long, val phrase: String)

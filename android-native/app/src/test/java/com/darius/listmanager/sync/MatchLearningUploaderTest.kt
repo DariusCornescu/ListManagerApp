@@ -3,6 +3,7 @@ package com.darius.listmanager.sync
 import android.content.Context
 import com.darius.listmanager.data.learning.MatchCounter
 import com.darius.listmanager.data.learning.MatchLearningStore
+import com.darius.listmanager.network.AliasSuggestionRequest
 import com.darius.listmanager.network.ListManagerApi
 import com.darius.listmanager.network.MatchMetricsRequest
 import com.google.gson.Gson
@@ -36,12 +37,16 @@ class MatchLearningUploaderTest {
     private var offlineError = false
     private var whileSending: () -> Unit = {}
 
+    private val suggested = mutableListOf<AliasSuggestionRequest>()
     private val api = Proxy.newProxyInstance(
         ListManagerApi::class.java.classLoader,
         arrayOf(ListManagerApi::class.java),
     ) { _, method, args ->
-        check(method.name == "reportMatchMetrics") { "Unexpected method: ${method.name}" }
-        sent += args!![0] as MatchMetricsRequest
+        when (val request = args!![0]) {
+            is MatchMetricsRequest -> sent += request
+            is AliasSuggestionRequest -> suggested += request
+            else -> error("Unexpected method: ${method.name}")
+        }
         whileSending()
         if (offlineError) throw IOException("offline")
         answer()
@@ -175,6 +180,56 @@ class MatchLearningUploaderTest {
         user = 1
         flush()
         assertEquals(1, sent.single().auto_add)
+    }
+
+    @Test
+    fun suggestionsGoOldestFirstWithoutWaitingForTheCounterInterval() {
+        store.suggestAlias(7, "unu")
+        flush()
+        store.suggestAlias(8, "doi")
+        flush()
+
+        assertEquals(
+            listOf(AliasSuggestionRequest(7, "unu"), AliasSuggestionRequest(8, "doi")),
+            suggested,
+        )
+        assertEquals(0, store.read(1).aliases.size)
+    }
+
+    @Test
+    fun aSuggestionThatHasToWaitHoldsTheQueueAndARefusedOneDoesNot() {
+        store.suggestAlias(7, "unu")
+        store.suggestAlias(8, "doi")
+        for (code in listOf(401, 408, 429, 500)) {
+            status = code
+            flush()
+        }
+        offlineError = true
+        flush()
+        assertEquals(List(5) { AliasSuggestionRequest(7, "unu") }, suggested)
+        assertEquals(2, store.read(1).aliases.size)
+
+        offlineError = false
+        for (code in listOf(404, 409, 422)) {
+            store.suggestAlias(9, "trei $code")
+        }
+        status = 409
+        flush()
+        assertEquals(0, store.read(1).aliases.size)
+        assertEquals(10, suggested.size)
+    }
+
+    @Test
+    fun suggestionsStayWithTheAccountThatMadeThem() {
+        store.suggestAlias(7, "unu")
+        store.suggestAlias(8, "doi")
+        // Someone else signs in while the first one is on the wire.
+        whileSending = { user = 2 }
+        flush()
+        flush()
+
+        assertEquals(1, suggested.size)
+        assertEquals(1, store.read(1).aliases.size)
     }
 
     @Test

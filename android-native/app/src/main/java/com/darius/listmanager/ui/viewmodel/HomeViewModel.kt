@@ -20,6 +20,7 @@ import com.darius.listmanager.data.usecase.ResolveSpokenProductUseCase
 import com.darius.listmanager.data.usecase.UndoAddUseCase
 import com.darius.listmanager.data.workspace.WorkspaceManager
 import com.darius.listmanager.network.RetrofitClient
+import com.darius.listmanager.util.AliasPhrase
 import com.darius.listmanager.util.RankedProduct
 import com.darius.listmanager.util.SensitiveLog
 import com.darius.listmanager.util.SpokenQuantity
@@ -329,6 +330,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 needsReviewRepository.deleteById(prompt.reviewId)
                 val position = prompt.candidates.indexOf(candidate)
                 if (position >= 0) matchLearning.count(MatchCounter.selected(position))
+                AliasPhrase.of(prompt.spokenText, candidate.product)
+                    ?.let { matchLearning.suggestAlias(candidate.product.id, it) }
                 showLastAdded(prompt.sessionId, candidate.product.id, candidate.product.name, prompt.quantity)
                 _uiState.value = _uiState.value.copy(
                     sessionAddedCount = _uiState.value.sessionAddedCount + 1

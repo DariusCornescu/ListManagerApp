@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import com.darius.listmanager.data.repository.AuthState
+import com.darius.listmanager.util.AliasPhrase
+import com.darius.listmanager.util.SensitiveLog
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -36,11 +38,16 @@ enum class MatchCounter(val key: String) {
 @Serializable
 data class MetricsBatch(val id: String, val appVersion: String?, val counts: Map<String, Int>)
 
+/** A phrase someone picked [productId] for, waiting to be suggested as its alias. */
+@Serializable
+data class PendingAlias(val productId: Long, val phrase: String)
+
 @Serializable
 data class AccountLearning(
     val counts: Map<String, Int> = emptyMap(),
     val batch: MetricsBatch? = null,
     val lastCounterAttemptAt: Long = 0,
+    val aliases: List<PendingAlias> = emptyList(),
 )
 
 /**
@@ -62,6 +69,27 @@ class MatchLearningStore(
             }
         }.onFailure { Log.w(TAG, "Counter not saved: ${it.javaClass.simpleName}") }
     }
+
+    /** Never throws. Queues [phrase] once; past the limit the oldest is dropped. */
+    fun suggestAlias(productId: Long, phrase: String) {
+        val userId = currentUserId() ?: return
+        runCatching {
+            val key = AliasPhrase.key(phrase)
+            update(userId) { data ->
+                val queued = data.aliases.any {
+                    it.productId == productId && AliasPhrase.key(it.phrase) == key
+                }
+                if (queued) data
+                else data.copy(aliases = (data.aliases + PendingAlias(productId, phrase)).takeLast(MAX_ALIASES))
+            }
+            SensitiveLog.d(TAG, "Alias suggestion queued") {
+                "Alias suggestion for product $productId: '$phrase'"
+            }
+        }.onFailure { Log.w(TAG, "Alias suggestion not saved: ${it.javaClass.simpleName}") }
+    }
+
+    fun removeAlias(userId: Long, alias: PendingAlias) =
+        update(userId) { it.copy(aliases = it.aliases - alias) }
 
     fun read(userId: Long): AccountLearning = synchronized(lock) {
         val saved = prefs.getString(keyOf(userId), null) ?: return AccountLearning()
@@ -108,6 +136,7 @@ class MatchLearningStore(
         const val PREFS_NAME = "match_learning"
         private const val TAG = "MatchLearning"
         private const val MAX_PER_BATCH = 10_000
+        internal const val MAX_ALIASES = 200
         private val json = Json { ignoreUnknownKeys = true }
 
         // Shared by every instance: they all read and rewrite the same file.

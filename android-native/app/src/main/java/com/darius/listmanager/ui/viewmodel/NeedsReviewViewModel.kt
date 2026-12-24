@@ -12,6 +12,7 @@ import com.darius.listmanager.data.usecase.AddProductUseCase
 import com.darius.listmanager.data.usecase.ResolveResult
 import com.darius.listmanager.data.usecase.ResolveSpokenProductUseCase
 import com.darius.listmanager.network.RetrofitClient
+import com.darius.listmanager.util.AliasPhrase
 import com.darius.listmanager.util.RankedProduct
 import com.darius.listmanager.util.SpokenQuantity
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,8 +73,9 @@ class NeedsReviewViewModel(application: Application) : AndroidViewModel(applicat
 
     fun addCandidate(reviewId: Long, spokenText: String, productId: Long, productName: String) {
         // Read now: the order on screen is the one the person chose from.
-        val position = _uiState.value.items.firstOrNull { it.id == reviewId }
-            ?.candidates?.indexOfFirst { it.product.id == productId } ?: -1
+        val candidates = _uiState.value.items.firstOrNull { it.id == reviewId }?.candidates.orEmpty()
+        val position = candidates.indexOfFirst { it.product.id == productId }
+        val alias = candidates.getOrNull(position)?.let { AliasPhrase.of(spokenText, it.product) }
         viewModelScope.launch {
             try {
                 val workspaceManager = com.darius.listmanager.data.workspace.WorkspaceManager.getInstance(getApplication())
@@ -87,6 +89,7 @@ class NeedsReviewViewModel(application: Application) : AndroidViewModel(applicat
                 )
                 needsReviewRepository.deleteById(reviewId)
                 if (position >= 0) countOnce(reviewId, MatchCounter.selected(position))
+                alias?.let { matchLearning.suggestAlias(productId, it) }
                 _uiState.value = _uiState.value.copy(message = "Adăugat: $productName")
             } catch (e: Exception) {
                 Log.e("NeedsReviewVM", "addCandidate failed", e)
