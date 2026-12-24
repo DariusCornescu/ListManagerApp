@@ -203,6 +203,19 @@ class CatalogRefresherTest {
         assertEquals(2, db.sessionItemDao().getById(20)?.quantity)
     }
 
+    @Test fun anApprovedAliasArrivesWithTheNextRefresh() = runBlocking {
+        refresher().refresh()
+        server.products = listOf(
+            product(7, "Lapte Zuzu 1L", aliases = "laptic"),
+            product(8, "Paine alba"),
+        )
+
+        refresher().refresh()
+
+        assertEquals("laptic", db.productDao().getById(7)?.aliases)
+        assertEquals(7L, db.productDao().searchFtsRaw("laptic").single().id)
+    }
+
     @Test fun serverRowCannotOverwriteAProductAwaitingCreation() = runBlocking {
         db.distributorDao().insert(DistributorEntity(1, "Metro"))
         db.productDao().insert(ProductEntity(50, "Creat offline", 1))

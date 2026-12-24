@@ -51,6 +51,13 @@ interface ListManagerApi {
     @POST("/api/crashes")
     suspend fun reportCrash(@Body crash: CrashReportRequest): Response<Unit>
 
+    // ===== Voice match quality =====
+    @POST("/api/match-metrics")
+    suspend fun reportMatchMetrics(@Body batch: MatchMetricsRequest): Response<Unit>
+
+    @POST("/api/catalog/alias-suggestions")
+    suspend fun suggestAlias(@Body suggestion: AliasSuggestionRequest): Response<Unit>
+
     // ===== Presence =====
     @GET("/api/presence")
     suspend fun getPresence(): Response<List<PresenceUserDTO>>

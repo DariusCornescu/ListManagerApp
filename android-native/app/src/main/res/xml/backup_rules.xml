@@ -3,4 +3,6 @@
     <!-- EncryptedSharedPreferences cannot be decrypted after restore without the original Keystore key. -->
     <exclude domain="sharedpref" path="sync_prefs.xml" />
     <exclude domain="sharedpref" path="crash_loop_guard.xml" />
+    <!-- Voice-matching reports not yet sent; they hold spoken phrases. -->
+    <exclude domain="sharedpref" path="match_learning.xml" />
 </full-backup-content>
