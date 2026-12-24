@@ -249,10 +249,10 @@ class ResolveSpokenProductUseCase(
 
         android.util.Log.d("ResolveUseCase", "FTS returned ${ftsResults.size} products across ${hypotheses.size} hypotheses")
 
-        // Step 3: If FTS returns nothing, rank the whole local catalog. It used to be
-        // downloaded again from the server here, while the person waited for the result.
+        // Step 3: If FTS returns nothing, rank the local catalog. It used to be downloaded
+        // again from the server here, while the person waited for the result.
         val fullCatalog = if (ftsResults.isEmpty()) {
-            android.util.Log.d("ResolveUseCase", "FTS empty, ranking the whole local catalog")
+            android.util.Log.d("ResolveUseCase", "FTS empty, ranking the local catalog")
             preparedLocalCatalog()
         } else {
             null
@@ -280,13 +280,13 @@ class ResolveSpokenProductUseCase(
 
         // Step 4: Rank products across all hypotheses (fuzzy + embedding), keeping
         // each product's best score so a bad top guess can't bury a good match.
-        // The whole catalog already holds every embedding candidate.
+        // The local catalog already holds every embedding candidate.
         val rankedProducts = if (fullCatalog != null) {
             if (fullCatalog.products.isEmpty()) {
                 android.util.Log.d("ResolveUseCase", "No candidates -> Unknown")
                 return ResolveResult.Unknown(spokenText)
             }
-            ProductRanker.rankAcross(hypotheses, fullCatalog, embeddingScores)
+            rankLocalCatalog(hypotheses, fullCatalog, embeddingScores, embeddingCandidates)
         } else {
             val allCandidates = (ftsResults + embeddingCandidates).distinctBy { it.id }
             ProductRanker.rankAcross(hypotheses, allCandidates, embeddingScores)
@@ -332,5 +332,23 @@ class ResolveSpokenProductUseCase(
                 ResolveResult.Unknown(spokenText)
             }
         }
+    }
+
+    /**
+     * Scoring every product takes far longer than scoring those the word index gives for
+     * the phrase, so they go first. The whole catalog is scored when none of them is good
+     * enough to be shown: the index can miss a product whose words were all misheard.
+     */
+    private fun rankLocalCatalog(
+        hypotheses: List<String>,
+        catalog: PreparedCatalog,
+        embeddingScores: Map<Long, Double>,
+        embeddingCandidates: List<ProductEntity>,
+    ): List<RankedProduct> {
+        val indexed = ProductRanker.rankCandidates(
+            hypotheses, catalog, embeddingScores, embeddingCandidates.map { it.id }.toSet(),
+        )
+        val found = indexed.isNotEmpty() && indexed.first().score >= SUGGESTIONS_THRESHOLD
+        return if (found) indexed else ProductRanker.rankAcross(hypotheses, catalog, embeddingScores)
     }
 }

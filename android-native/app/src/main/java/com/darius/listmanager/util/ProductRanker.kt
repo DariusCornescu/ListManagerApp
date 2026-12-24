@@ -144,10 +144,17 @@ object ProductRanker {
         catalog: PreparedCatalog,
         embeddingScores: Map<Long, Double> = emptyMap(),
         weights: ScoringWeights = ScoringWeights()
+    ): List<RankedProduct> = rankPrepared(spokenText, catalog.products, embeddingScores, weights)
+
+    private fun rankPrepared(
+        spokenText: String,
+        products: List<PreparedProduct>,
+        embeddingScores: Map<Long, Double>,
+        weights: ScoringWeights,
     ): List<RankedProduct> {
         val spoken = PreparedText(SpokenQuantity.productText(spokenText))
 
-        return catalog.products.map { prepared ->
+        return products.map { prepared ->
             val embeddingSim = embeddingScores[prepared.product.id] ?: 0.0
             val score = calculateScore(spoken, prepared, embeddingSim, weights)
             RankedProduct(
@@ -232,11 +239,44 @@ object ProductRanker {
         catalog: PreparedCatalog,
         embeddingScores: Map<Long, Double> = emptyMap(),
         weights: ScoringWeights = ScoringWeights()
+    ): List<RankedProduct> = bestAcross(hypotheses, catalog.products, embeddingScores, weights)
+
+    /**
+     * [rankAcross] over only the products sharing a word, a stem or the first three letters
+     * of a word with any hypothesis, plus those with an id in [alsoIds]. Empty when there
+     * are none.
+     */
+    internal fun rankCandidates(
+        hypotheses: List<String>,
+        catalog: PreparedCatalog,
+        embeddingScores: Map<Long, Double> = emptyMap(),
+        alsoIds: Set<Long> = emptySet(),
+        weights: ScoringWeights = ScoringWeights(),
+    ): List<RankedProduct> {
+        val positions = java.util.BitSet(catalog.products.size)
+        for (hypothesis in hypotheses) {
+            val spoken = PreparedText(SpokenQuantity.productText(hypothesis))
+            catalog.candidates(spoken).forEach(positions::set)
+        }
+        if (alsoIds.isNotEmpty()) {
+            catalog.products.forEachIndexed { at, prepared ->
+                if (prepared.product.id in alsoIds) positions.set(at)
+            }
+        }
+        val candidates = positions.stream().toArray().map { catalog.products[it] }
+        return bestAcross(hypotheses, candidates, embeddingScores, weights)
+    }
+
+    private fun bestAcross(
+        hypotheses: List<String>,
+        products: List<PreparedProduct>,
+        embeddingScores: Map<Long, Double>,
+        weights: ScoringWeights,
     ): List<RankedProduct> {
         val bestByProduct = LinkedHashMap<Long, RankedProduct>()
         for (hypothesis in hypotheses) {
             if (hypothesis.isBlank()) continue
-            for (ranked in rank(hypothesis, catalog, embeddingScores, weights)) {
+            for (ranked in rankPrepared(hypothesis, products, embeddingScores, weights)) {
                 val current = bestByProduct[ranked.product.id]
                 if (current == null || ranked.score > current.score) {
                     bestByProduct[ranked.product.id] = ranked
