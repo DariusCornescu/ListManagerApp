@@ -121,24 +121,24 @@ class InventoryRepository(
     }
 
     /**
-     * Replaces the local rows with the server's, under the write lock so a response cannot
-     * overwrite a newer edit. Deferred while any inventory change is still unsent; the
+     * Replaces the local rows with the server's; a response cannot overwrite a newer edit.
+     * Deferred while any inventory change is still unsent; the
      * refresh after that change lands will bring both sides together.
      */
     suspend fun refresh(
         teamId: Long?,
         fetch: suspend () -> Response<com.darius.listmanager.network.InventoryDTO>,
-    ): Boolean = SessionWriteCoordinator.mutex.withLock {
-        val blocked = pendingOps.getUnfinished().any { it.resourceType == ResourceType.INVENTORY_ITEM.name }
-        if (blocked) return@withLock false
-
-        val response = fetch()
-        val serverItems = response.body()?.items
-        if (!response.isSuccessful || serverItems == null) return@withLock false
-
-        database.withTransaction { applySnapshot(teamId, serverItems) }
-        true
-    }
+    ): Boolean = SessionWriteCoordinator.replaceWithServerRows(
+        readLocal = {
+            val blocked = pendingOps.getUnfinished().any { it.resourceType == ResourceType.INVENTORY_ITEM.name }
+            if (blocked) null else account() to dao.getAll(account(), teamId)
+        },
+        fetch = {
+            val response = fetch()
+            response.body()?.items?.takeIf { response.isSuccessful }
+        },
+        apply = { serverItems -> database.withTransaction { applySnapshot(teamId, serverItems) } },
+    )
 
     private suspend fun applySnapshot(teamId: Long?, serverItems: List<InventoryItemDTO>) {
         val local = dao.getAll(account(), teamId).associateBy { it.itemUuid }
