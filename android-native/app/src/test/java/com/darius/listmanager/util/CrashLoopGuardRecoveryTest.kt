@@ -1,6 +1,7 @@
 package com.darius.listmanager.util
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.local.entity.DistributorEntity
@@ -26,6 +27,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.SQLiteMode
 import org.robolectric.shadows.ShadowSystemClock
+import java.io.RandomAccessFile
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
@@ -158,5 +160,81 @@ class CrashLoopGuardRecoveryTest {
         assertTrue(CrashLoopGuard.onAppStart(context))
         assertFalse(dbFile.exists())
         assertFalse(CrashLoopGuard.onAppStart(context))
+    }
+
+    @Test
+    fun failedCleanupOnHealthyDatabase_keepsEverythingAndRetriesOnNextStart() = runBlocking {
+        seedCachedAndUnsentRows()
+        // Any failure that isn't corruption: here the last cleanup steps are refused.
+        execOnDisk("CREATE TRIGGER block_cleanup BEFORE DELETE ON distributors BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+
+        triggerCrashLoop()
+
+        assertFalse(CrashLoopGuard.onAppStart(context))
+        val kept = openDiskDb()
+        try {
+            assertEquals(1, kept.pendingOperationDao().getUnfinished().size)
+            assertEquals(listOf("trambul galben"), kept.unknownDao().getAll().map { it.spokenText })
+            // The steps before the failure were rolled back.
+            assertEquals("CachedProduct", kept.productDao().getById(10)?.name)
+        } finally {
+            kept.close()
+        }
+
+        execOnDisk("DROP TRIGGER block_cleanup")
+
+        assertTrue(CrashLoopGuard.onAppStart(context))
+        val healed = openDiskDb()
+        try {
+            assertEquals(1, healed.pendingOperationDao().getUnfinished().size)
+            assertNull(healed.productDao().getById(10))
+        } finally {
+            healed.close()
+        }
+        assertFalse(CrashLoopGuard.onAppStart(context))
+    }
+
+    @Test
+    fun damagedPagesBehindAValidHeader_deleteDatabase() = runBlocking {
+        seedCachedAndUnsentRows()
+        val dbFile = context.getDatabasePath("list_manager_db")
+        RandomAccessFile(dbFile, "rw").use { file ->
+            val pageSize = 4096
+            assertTrue(file.length() > 2 * pageSize)
+            file.seek(pageSize.toLong())
+            file.write(ByteArray((file.length() - pageSize).toInt()) { 0x5A })
+        }
+
+        triggerCrashLoop()
+
+        assertTrue(CrashLoopGuard.onAppStart(context))
+        assertFalse(dbFile.exists())
+    }
+
+    private suspend fun seedCachedAndUnsentRows() {
+        val db = openDiskDb()
+        try {
+            db.distributorDao().insert(DistributorEntity(id = 1, distributorName = "ServerDist"))
+            db.productDao().insert(ProductEntity(id = 10, name = "CachedProduct", distributorId = 1))
+            db.pendingOperationDao().insert(
+                PendingOperationEntity(
+                    operationType = "ADD_SESSION_ITEM",
+                    resourceType = "SESSION_ITEM",
+                    resourceId = 2000,
+                    operationData = "{}",
+                    status = "PENDING",
+                    userId = 1,
+                )
+            )
+            db.unknownDao().insert(UnknownProductEntity(spokenText = "trambul galben"))
+        } finally {
+            db.close()
+        }
+    }
+
+    private fun execOnDisk(sql: String) {
+        SQLiteDatabase.openDatabase(
+            context.getDatabasePath("list_manager_db").path, null, SQLiteDatabase.OPEN_READWRITE,
+        ).use { it.execSQL(sql) }
     }
 }
