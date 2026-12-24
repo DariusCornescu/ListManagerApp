@@ -9,39 +9,9 @@
 -dontoptimize
 -keepattributes SourceFile,LineNumberTable
 
-# Gson fills and reads these by reflection: fields that no code touches and constructors that no
-# code calls must survive. A new class in DTOs.kt must be added here (ReleaseShrinkRulesTest).
--keep class com.darius.listmanager.network.ActiveSessionInfo,
-    com.darius.listmanager.network.AddItemRequest,
-    com.darius.listmanager.network.CompleteSessionResponse,
-    com.darius.listmanager.network.CrashReportRequest,
-    com.darius.listmanager.network.CreateSessionRequest,
-    com.darius.listmanager.network.DistributorCreate,
-    com.darius.listmanager.network.DistributorDTO,
-    com.darius.listmanager.network.GlobalSessionDTO,
-    com.darius.listmanager.network.GlobalSessionItemDTO,
-    com.darius.listmanager.network.InventoryClearRequest,
-    com.darius.listmanager.network.InventoryDTO,
-    com.darius.listmanager.network.InventoryItemCreate,
-    com.darius.listmanager.network.InventoryItemDTO,
-    com.darius.listmanager.network.InventoryItemUpdate,
-    com.darius.listmanager.network.InviteCreateRequest,
-    com.darius.listmanager.network.InviteDTO,
-    com.darius.listmanager.network.LoginRequest,
-    com.darius.listmanager.network.LoginResponse,
-    com.darius.listmanager.network.PresenceUserDTO,
-    com.darius.listmanager.network.ProductCreate,
-    com.darius.listmanager.network.ProductDTO,
-    com.darius.listmanager.network.RefreshTokenRequest,
-    com.darius.listmanager.network.RegisterRequest,
-    com.darius.listmanager.network.RegisterResponse,
-    com.darius.listmanager.network.StatsDTO,
-    com.darius.listmanager.network.TeamCreateRequest,
-    com.darius.listmanager.network.TeamDTO,
-    com.darius.listmanager.network.TeamMemberDTO,
-    com.darius.listmanager.network.UpdateItemRequest,
-    com.darius.listmanager.network.UpdateUserRequest,
-    com.darius.listmanager.network.UserDTO {
+# Gson fills and reads the DTOs by reflection: fields that no code touches and constructors that
+# no code calls must survive. The whole package, so that a new DTO needs no rule of its own.
+-keep class com.darius.listmanager.network.** {
     <fields>;
     <init>(...);
 }
