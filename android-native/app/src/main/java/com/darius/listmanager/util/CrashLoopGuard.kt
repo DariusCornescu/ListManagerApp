@@ -2,7 +2,7 @@ package com.darius.listmanager.util
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteException
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -46,9 +46,10 @@ object CrashLoopPolicy {
  * cache tables (catalog, embeddings, server-mirrored sessions/items) while
  * preserving unsent local work (`pending_operations`, `unknown_products`,
  * `needs_review`, `inventory_items`, and offline negative-id sessions). Only
- * when the SQLite file itself is unreadable or fails integrity checks does it
- * fall back to deleting the database file. Login and pending crash reports are
- * preserved.
+ * when SQLite reports the file itself as corrupt does it delete the database.
+ * Any other failure (full disk, locked file, failed statement) leaves the data
+ * as it was and is retried on the next start. Login and pending crash reports
+ * are preserved.
  *
  * The streak is broken two ways so isolated incidents never add up to a wipe:
  * the counter resets once a session survives [CrashLoopPolicy.RAPID_WINDOW_MS],
@@ -71,7 +72,7 @@ object CrashLoopGuard {
     @Volatile
     private var survivalReset: Runnable? = null
 
-    /** Call FIRST in Application.onCreate. Returns true when a self-heal ran. */
+    /** Call FIRST in Application.onCreate. Returns true when a self-heal succeeded. */
     fun onAppStart(context: Context): Boolean {
         processStart = SystemClock.elapsedRealtime()
         val appContext = context.applicationContext
@@ -95,7 +96,9 @@ object CrashLoopGuard {
         try {
             healLocalCache(appContext)
         } catch (e: Exception) {
-            Log.e(TAG, "Self-heal failed: ${e.message}", e)
+            // Keep the count, so the next start tries again unless this session survives.
+            Log.e(TAG, "Self-heal failed, local data kept: ${e.message}", e)
+            return false
         }
         prefs.edit().putInt(KEY_COUNT, 0).remove(KEY_LAST_CRASH_AT).commit()
         return true
@@ -103,7 +106,8 @@ object CrashLoopGuard {
 
     /**
      * Clears only re-syncable cache tables so unsent work survives recovery.
-     * Falls back to deleting the DB file only if SQLite itself is corrupt.
+     * Deletes the DB file only if SQLite itself is corrupt; throws on any other
+     * failure, with the database unchanged.
      */
     internal fun healLocalCache(context: Context) {
         // Drop cached catalog ETags so the next sync fetches a fresh catalog.
@@ -117,12 +121,14 @@ object CrashLoopGuard {
 
         var db: SQLiteDatabase? = null
         try {
-            db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE)
+            // The default handler deletes a corrupt file and reopens it, which then fails with
+            // "can't open" and hides the corruption. Do nothing there and decide below.
+            db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE) { }
             val integrityOk = db.rawQuery("PRAGMA quick_check", null).use { cursor ->
                 cursor.moveToFirst() && cursor.count == 1 && cursor.getString(0).equals("ok", ignoreCase = true)
             }
             if (!integrityOk) {
-                throw SQLiteException("SQLite quick_check failed")
+                throw SQLiteDatabaseCorruptException("SQLite quick_check failed")
             }
 
             val tables = mutableSetOf<String>()
@@ -168,8 +174,8 @@ object CrashLoopGuard {
             } finally {
                 db.endTransaction()
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Selective cache heal failed (${e.javaClass.simpleName}); deleting corrupt DB", e)
+        } catch (e: SQLiteDatabaseCorruptException) {
+            Log.w(TAG, "Local database is corrupt; deleting it", e)
             runCatching { db?.close() }
             db = null
             context.deleteDatabase(DB_NAME)
