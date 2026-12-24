@@ -20,6 +20,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -178,6 +179,19 @@ class MatchCountingViewModelTest {
             listOf(PendingAlias(fourth.id, "surub lemn set"), PendingAlias(first.id, "surub lemn set")),
             aliases(),
         )
+    }
+
+    @Test
+    fun rowsAlreadyRankedKeepTheirSuggestionsWhenTheListChanges() {
+        runBlocking { repeat(2) { database.needsReviewDao().insert(reviewRow()) } }
+        val review = create(NeedsReviewViewModel::class.java)
+        await { review.uiState.value.items.size == 2 }
+        val kept = review.uiState.value.items.last()
+
+        review.dismiss(review.uiState.value.items.first().id)
+        await { review.uiState.value.items.size == 1 }
+
+        assertSame(kept.candidates, review.uiState.value.items.single().candidates)
     }
 
     private fun aliases() = MatchLearningStore.create(app).read(USER).aliases

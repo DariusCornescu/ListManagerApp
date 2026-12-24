@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.darius.listmanager.data.learning.MatchCounter
 import com.darius.listmanager.data.learning.MatchLearningStore
 import com.darius.listmanager.data.local.AppDatabase
+import com.darius.listmanager.data.local.entity.NeedsReviewEntity
 import com.darius.listmanager.data.repository.*
 import com.darius.listmanager.data.usecase.AddProductUseCase
 import com.darius.listmanager.data.usecase.ResolveResult
@@ -57,19 +58,26 @@ class NeedsReviewViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun load() {
         viewModelScope.launch {
+            // Ranking takes seconds on a phone, so a row is ranked once: picking or
+            // dismissing one must not rank all the others again.
+            val ranked = HashMap<NeedsReviewEntity, List<RankedProduct>>()
             needsReviewRepository.getAllFlow().collect { rows ->
+                ranked.keys.retainAll(rows.toSet())
                 val items = rows.map { row ->
-                    val candidates = when (val r = resolveSpokenProductUseCase.execute(row.spokenText)) {
-                        is ResolveResult.Suggestions -> r.products
-                        is ResolveResult.AutoAdd -> listOf(RankedProduct(r.product, r.score))
-                        is ResolveResult.Unknown -> emptyList()
-                    }
+                    val candidates = ranked.getOrPut(row) { rank(row.spokenText) }
                     ReviewItem(id = row.id, spokenText = row.spokenText, candidates = candidates)
                 }
                 _uiState.value = _uiState.value.copy(items = items, isLoading = false)
             }
         }
     }
+
+    private suspend fun rank(spokenText: String): List<RankedProduct> =
+        when (val result = resolveSpokenProductUseCase.execute(spokenText)) {
+            is ResolveResult.Suggestions -> result.products
+            is ResolveResult.AutoAdd -> listOf(RankedProduct(result.product, result.score))
+            is ResolveResult.Unknown -> emptyList()
+        }
 
     fun addCandidate(reviewId: Long, spokenText: String, productId: Long, productName: String) {
         // Read now: the order on screen is the one the person chose from.
