@@ -1,9 +1,7 @@
 package com.darius.listmanager.ui.viewmodel
 
-import android.app.Application
 import android.os.Looper
 import androidx.lifecycle.viewModelScope
-import androidx.test.core.app.ApplicationProvider
 import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.local.entity.DistributorEntity
 import com.darius.listmanager.data.local.entity.ProductEntity
@@ -22,6 +20,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
@@ -40,7 +39,7 @@ class SessionViewModelRefreshTest {
     fun openListWithOneProduct() {
         // The singleton outlives a Robolectric test, its SQLite connection does not.
         forgetDatabase()
-        val app = ApplicationProvider.getApplicationContext<Application>()
+        val app = RuntimeEnvironment.getApplication()
         database = AppDatabase.getInstance(app)
         viewModel = SessionViewModel(app) {
             serverCalls++
