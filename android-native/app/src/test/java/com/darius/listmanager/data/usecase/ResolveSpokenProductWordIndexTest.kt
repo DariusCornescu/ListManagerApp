@@ -33,7 +33,6 @@ class ResolveSpokenProductWordIndexTest {
     private lateinit var database: AppDatabase
     private lateinit var useCase: ResolveSpokenProductUseCase
 
-    // The catalog search does not strip diacritics, so it misses these names when spoken.
     private val products = listOf(
         ProductEntity(1, "Șurubelniță PH1", 1),
         ProductEntity(2, "Șurubelniță PH2", 1),
@@ -85,9 +84,9 @@ class ResolveSpokenProductWordIndexTest {
 
     @Test
     fun aGoodWordIndexMatchIsNotRankedAgainstTheWholeCatalog() = runBlocking {
-        assertSearchMisses("surubelnita")
+        assertSearchMisses("surubelnisa ph 1")
 
-        val result = useCase.execute("surubelnita") as ResolveResult.Suggestions
+        val result = useCase.execute("surubelnisa ph 1") as ResolveResult.Suggestions
 
         assertEquals(setOf(1L, 2L), result.products.map { it.product.id }.toSet())
     }
