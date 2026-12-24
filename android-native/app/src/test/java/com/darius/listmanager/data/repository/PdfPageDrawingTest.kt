@@ -63,7 +63,7 @@ class PdfPageDrawingTest {
 
     private fun orderItems(count: Int) = List(count) { index ->
         val name = if (index == 1) {
-            "Brânză telemea de vacă maturată în saramură, feliată și ambalată în vid, țărănească 500g"
+            "Brânză telemea de vacă maturată în saramură, feliată și ambalată în vid, rețetă tradițională țărănească 500g"
         } else {
             "Smântână fermentată ${index + 1}"
         }
@@ -133,7 +133,7 @@ class PdfPageDrawingTest {
         )
         assertEquals(listOf("Pagina 1 din 2", "Generat de List Manager"), first.strings.takeLast(2))
         assertEquals(
-            listOf("Cant.", "Produs", "2", "Smântână fermentată 19", "Total produse: 38", "Pagina 2 din 2", "Generat de List Manager"),
+            listOf("Cant.", "Produs", "2", "Smântână fermentată 19", "Total bucăți: 38", "Pagina 2 din 2", "Generat de List Manager"),
             second.strings
         )
     }
@@ -147,11 +147,47 @@ class PdfPageDrawingTest {
     }
 
     @Test
-    fun longProductNamesAreTruncatedInsideTheirColumn() {
-        val name = orderPages(2).single().first.texts.single { it.value.startsWith("Brânză") }
+    fun longProductNamesKeepTheirSizeOnASecondLineInTheSameRow() {
+        val texts = orderPages(2).single().first.texts
+        val first = texts.single { it.value.startsWith("Brânză") }
+        val second = texts[texts.indexOf(first) + 1]
 
-        assertTrue(name.value.endsWith("..."))
-        assertTrue(name.right <= PdfRepository.PAGE_WIDTH - 50f)
+        assertEquals(orderItems(2)[1].productName, "${first.value} ${second.value}")
+        assertTrue(second.value.endsWith("500g"))
+        val row = PdfLayout.paginate(Document.ORDER, 2).single().rowTop(1)
+        for (line in listOf(first, second)) {
+            assertTrue(line.right <= PdfRepository.PAGE_WIDTH - 50f)
+            assertTrue(line.y + line.paint.fontMetrics.ascent >= row)
+            assertTrue(line.y + line.paint.fontMetrics.descent <= row + PdfLayout.ROW_HEIGHT)
+        }
+    }
+
+    @Test
+    fun aNameSlightlyTooLongIsDrawnSmallerOnOneCenteredLine() {
+        val name = "Brânză telemea de vacă maturată în saramură, feliată și ambalată în vid, țărănească 500g"
+        val layout = PdfLayout.paginate(Document.ORDER, 1).single()
+        val texts = page { canvas ->
+            repository.drawOrderPage(canvas, layout, 1, "Distribuitor", date, listOf(PdfItem(name, 1)))
+        }.first.texts
+        val line = texts.single { it.value == name }
+
+        assertTrue(line.right <= PdfRepository.PAGE_WIDTH - 50f)
+        assertEquals(layout.rowTop(0) + PdfLayout.ROW_HEIGHT / 2 + 4, line.y, 0.01f)
+    }
+
+    @Test
+    fun aNameTooLongForTwoLinesStaysInsideItsColumn() {
+        for (name in listOf("cuvânt ".repeat(60).trim(), "x".repeat(400))) {
+            val texts = page { canvas ->
+                val layout = PdfLayout.paginate(Document.ORDER, 1).single()
+                repository.drawOrderPage(canvas, layout, 1, "Distribuitor", date, listOf(PdfItem(name, 1)))
+            }.first.texts
+            val lines = texts.filter { it.value.startsWith("cuvânt") || it.value.startsWith("x") }
+
+            assertEquals(2, lines.size)
+            assertTrue(lines.last().value.endsWith("..."))
+            lines.forEach { assertTrue(it.right <= PdfRepository.PAGE_WIDTH - 50f) }
+        }
     }
 
     @Test

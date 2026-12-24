@@ -111,9 +111,7 @@ class PdfRepository(private val context: Context) {
             val qtyTextWidth = paints.body.measureText(qtyText)
             canvas.drawText(qtyText, productColStart - qtyTextWidth - CELL_PADDING, textY, paints.body)
 
-            // Product name (with text truncation if needed)
-            val productText = truncateText(item.productName, productColWidth - (2 * CELL_PADDING), paints.body)
-            canvas.drawText(productText, productColStart + CELL_PADDING, textY, paints.body)
+            drawName(canvas, item.productName, productColStart, productColWidth, rowY, paints)
         }
 
         // === TOTAL ===
@@ -123,7 +121,7 @@ class PdfRepository(private val context: Context) {
 
             val totalItems = items.sumOf { it.quantity }
             val totalTextY = totalTop + (ROW_HEIGHT / 2) + 5
-            canvas.drawText("Total produse: $totalItems", qtyColStart + CELL_PADDING, totalTextY, paints.header)
+            canvas.drawText("Total bucăți: $totalItems", qtyColStart + CELL_PADDING, totalTextY, paints.header)
         }
 
         drawFooter(canvas, layout.number, totalPages, paints.small)
@@ -137,6 +135,35 @@ class PdfRepository(private val context: Context) {
 
     private fun formatDate(millis: Long): String =
         SimpleDateFormat("dd MMM yyyy, HH:mm", DATE_LOCALE).format(Date(millis))
+
+    /**
+     * A name that doesn't fit is drawn smaller, on two lines if needed, in the same row. Its
+     * end is often the size ("500g") that tells two products apart.
+     */
+    private fun drawName(canvas: Canvas, name: String, colStart: Float, colWidth: Float, rowY: Float, paints: PdfPaints) {
+        val x = colStart + CELL_PADDING
+        val maxWidth = colWidth - (2 * CELL_PADDING)
+        if (paints.body.measureText(name) <= maxWidth) {
+            canvas.drawText(name, x, rowY + (ROW_HEIGHT / 2) + 5, paints.body)
+            return
+        }
+        val (first, second) = splitInTwo(name, maxWidth, paints.nameSmall)
+        if (second.isEmpty()) {
+            canvas.drawText(first, x, rowY + (ROW_HEIGHT / 2) + 4, paints.nameSmall)
+            return
+        }
+        canvas.drawText(first, x, rowY + 12, paints.nameSmall)
+        canvas.drawText(truncateText(second, maxWidth, paints.nameSmall), x, rowY + 24, paints.nameSmall)
+    }
+
+    /** Breaks at the last space that fits, or inside a word that is wider than the column. */
+    private fun splitInTwo(text: String, maxWidth: Float, paint: Paint): Pair<String, String> {
+        val fits = paint.breakText(text, true, maxWidth, null)
+        if (fits >= text.length) return text to ""
+        val space = text.lastIndexOf(' ', fits)
+        val end = if (space > 0) space else fits
+        return text.substring(0, end) to text.substring(end).trimStart()
+    }
 
     private fun truncateText(text: String, maxWidth: Float, paint: Paint): String {
         val textWidth = paint.measureText(text)
@@ -248,8 +275,7 @@ class PdfRepository(private val context: Context) {
             canvas.drawLine(valueColStart, rowY, valueColStart, rowY + ROW_HEIGHT, paints.tableBorder)
 
             val textY = rowY + (ROW_HEIGHT / 2) + 5
-            val nameText = truncateText(item.name, nameColWidth - (2 * CELL_PADDING), paints.body)
-            canvas.drawText(nameText, nameColStart + CELL_PADDING, textY, paints.body)
+            drawName(canvas, item.name, nameColStart, nameColWidth, rowY, paints)
 
             // numbers right-aligned within their columns
             val qtyW = paints.body.measureText(item.quantityText)
@@ -275,6 +301,7 @@ class PdfRepository(private val context: Context) {
         val title = Paint().apply { textSize = 24f; isFakeBoldText = true; isAntiAlias = true }
         val header = Paint().apply { textSize = 16f; isFakeBoldText = true; isAntiAlias = true }
         val body = Paint().apply { textSize = 12f; isAntiAlias = true }
+        val nameSmall = Paint().apply { textSize = 10f; isAntiAlias = true }
         val small = Paint().apply { textSize = 10f; color = android.graphics.Color.GRAY; isAntiAlias = true }
         val tableBorder = Paint().apply { color = android.graphics.Color.BLACK; strokeWidth = 1f; style = Paint.Style.STROKE }
         val tableHeaderBg = Paint().apply { color = android.graphics.Color.LTGRAY; style = Paint.Style.FILL }
