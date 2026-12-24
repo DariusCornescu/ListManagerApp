@@ -28,6 +28,7 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
     private val sessionGate = RecognitionSessionGate()
     @Volatile
     private var endOfSpeechAt: Long? = null
+    private var retryCount = 0
 
     private val recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -49,6 +50,7 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
 
         mainHandler.removeCallbacksAndMessages(null)
         val generation = sessionGate.start()
+        retryCount = 0
         beginRecognition(generation)
     }
 
@@ -96,9 +98,19 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
             LoopAction.RESTART -> mainHandler.post {
                 if (sessionGate.isCurrent(generation)) beginRecognition(generation)
             }
-            LoopAction.RETRY_SOON -> mainHandler.postDelayed({
-                if (sessionGate.isCurrent(generation)) beginRecognition(generation)
-            }, 300)
+            LoopAction.RETRY_SOON -> {
+                val delayMillis = ListeningLoopPolicy.retryDelayMillis(++retryCount)
+                if (delayMillis == null) {
+                    sessionGate.stopIfCurrent(generation)
+                    _speechState.value = SpeechState.Error(
+                        "Recunoașterea vocală nu răspunde. Verifică internetul și apasă din nou microfonul."
+                    )
+                } else {
+                    mainHandler.postDelayed({
+                        if (sessionGate.isCurrent(generation)) beginRecognition(generation)
+                    }, delayMillis)
+                }
+            }
             LoopAction.STOP -> {
                 if (errorMessage != null && sessionGate.isCurrent(generation)) {
                     // Fatal error while the user still wanted to listen: surface it.
@@ -114,7 +126,9 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
     private fun initializeSpeechRecognizer(generation: Long) {
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
             setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onReadyForSpeech(params: Bundle?) {
+                    if (sessionGate.isCurrent(generation)) retryCount = 0
+                }
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
@@ -167,6 +181,7 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
                         val alternatives = matches?.drop(1)?.filter { it.isNotBlank() } ?: emptyList()
                         _speechState.value = SpeechState.Final(text, alternatives)
                     }
+                    retryCount = 0
                     applyPolicy(generation, RecognizerEvent.RESULTS)
                 }
 

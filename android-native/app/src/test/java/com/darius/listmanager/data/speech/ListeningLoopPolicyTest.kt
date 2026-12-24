@@ -77,4 +77,12 @@ class ListeningLoopPolicyTest {
     fun transientError_whileListening_retriesSoon() {
         assertEquals(LoopAction.RETRY_SOON, ListeningLoopPolicy.decide(RecognizerEvent.TRANSIENT_ERROR, true))
     }
+
+    @Test
+    fun retryDelays_doubleUntilTheLimit() {
+        val delays = (1..ListeningLoopPolicy.MAX_RETRIES).map { ListeningLoopPolicy.retryDelayMillis(it) }
+
+        assertEquals(listOf(300L, 600L, 1200L, 2400L, 4800L), delays)
+        assertEquals(null, ListeningLoopPolicy.retryDelayMillis(ListeningLoopPolicy.MAX_RETRIES + 1))
+    }
 }
