@@ -78,10 +78,15 @@ class MatchLearningUploader(
         if (response.isSuccessful) return true
         val code = response.code()
         // 401 means the token refresh failed too; the item waits for the next login.
-        val dropped = code in 400..499 && code != 401 && code != 408 && code != 429
+        val dropped = code in 400..499 && code != 401 && code != 408 && code != 429 &&
+            !(code == 404 && isMissingRoute(response))
         Log.w(TAG, "Upload answered $code, ${if (dropped) "dropped" else "kept"}")
         return dropped
     }
+
+    /** A server older than this app has no such route. "Product not found" is a real refusal. */
+    private fun isMissingRoute(response: Response<Unit>): Boolean =
+        response.errorBody()?.string().orEmpty().contains("Not Found")
 
     private fun MetricsBatch.toRequest(): MatchMetricsRequest {
         fun of(counter: MatchCounter) = counts[counter.key] ?: 0

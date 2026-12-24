@@ -34,6 +34,7 @@ class MatchLearningUploaderTest {
 
     private val sent = mutableListOf<MatchMetricsRequest>()
     private var status = 200
+    private var errorBody = ""
     private var offlineError = false
     private var whileSending: () -> Unit = {}
 
@@ -53,7 +54,7 @@ class MatchLearningUploaderTest {
     } as ListManagerApi
 
     private fun answer(): Response<Unit> =
-        if (status == 200) Response.success(Unit) else Response.error(status, "".toResponseBody())
+        if (status == 200) Response.success(Unit) else Response.error(status, errorBody.toResponseBody())
 
     private fun flush() = runBlocking {
         MatchLearningUploader(store, api, { user }, { online }, { time }, "2.0.12-preview").flush()
@@ -127,6 +128,21 @@ class MatchLearningUploaderTest {
             later()
         }
         assertEquals(5, sent.size)
+    }
+
+    @Test
+    fun aServerWithoutTheseRoutesYetLosesNothing() {
+        store.count(MatchCounter.AUTO_ADD)
+        store.suggestAlias(7, "unu")
+        status = 404
+        errorBody = """{"detail":"Not Found"}"""
+        flush()
+        assertEquals("batch-1", store.read(1).batch?.id)
+        assertEquals(1, store.read(1).aliases.size)
+
+        errorBody = """{"detail":"Product not found"}"""
+        flush()
+        assertEquals(0, store.read(1).aliases.size)
     }
 
     @Test
