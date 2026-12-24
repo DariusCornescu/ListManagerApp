@@ -11,7 +11,9 @@ import com.darius.listmanager.data.local.entity.DistributorEntity
 import com.darius.listmanager.data.local.entity.ProductEntity
 import com.darius.listmanager.data.local.entity.SessionItemEntity
 import com.darius.listmanager.data.repository.*
+import com.darius.listmanager.data.websocket.CoalescedRefresh
 import com.darius.listmanager.data.websocket.WebSocketService
+import com.darius.listmanager.data.websocket.pullMissedState
 import com.darius.listmanager.data.workspace.InventoryEvents
 import com.darius.listmanager.data.workspace.SessionEvents
 import com.darius.listmanager.data.websocket.WebSocketMessage
@@ -36,6 +38,7 @@ class MainActivity : ComponentActivity() {
     private val webSocketService = WebSocketService.getInstance()
     private lateinit var syncService: SyncService
     private lateinit var database: AppDatabase
+    private val sessionPull = CoalescedRefresh(lifecycleScope, ::pullSessionItems)
     
     companion object { private const val TAG = "MainActivity"}
     
@@ -105,6 +108,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        // Messages still on their way to this activity are gone with it.
+        webSocketService.requestResync()
+    }
+
     override fun onResume() {
         super.onResume()
         // The SDK shows its dialog over a visible activity, so the check starts here.
@@ -132,6 +141,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         
+        lifecycleScope.launch {
+            webSocketService.collectResyncs {
+                pullMissedState(
+                    loggedIn = syncService.isLoggedIn(),
+                    syncNow = { SyncWorker.scheduleImmediateSync(this@MainActivity) },
+                    pullSession = ::pullCurrentSession,
+                )
+            }
+        }
+
         // Collect WebSocket messages and update local database
         lifecycleScope.launch {
             webSocketService.messages.collect { message ->
@@ -215,61 +234,53 @@ class MainActivity : ComponentActivity() {
     
     // ===== DATABASE UPDATE FUNCTIONS FOR WEBSOCKET MESSAGES =====
     
-    private fun updateLocalDistributor(id: Long, name: String) {
-        lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                try {
-                    val entity = DistributorEntity(id = id, distributorName = name)
-                    database.distributorDao().upsert(entity)
-                    Log.d(TAG, "Local DB: Upserted distributor $id - $name")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to update local distributor: ${e.message}", e)
-                }
+    private suspend fun updateLocalDistributor(id: Long, name: String) {
+        withContext(Dispatchers.IO) {
+            try {
+                val entity = DistributorEntity(id = id, distributorName = name)
+                database.distributorDao().upsert(entity)
+                Log.d(TAG, "Local DB: Upserted distributor $id - $name")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to update local distributor: ${e.message}", e)
             }
         }
     }
     
-    private fun deleteLocalDistributor(id: Long) {
-        lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                try {
-                    database.distributorDao().deleteById(id)
-                    Log.d(TAG, "Local DB: Deleted distributor $id")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to delete local distributor: ${e.message}", e)
-                }
+    private suspend fun deleteLocalDistributor(id: Long) {
+        withContext(Dispatchers.IO) {
+            try {
+                database.distributorDao().deleteById(id)
+                Log.d(TAG, "Local DB: Deleted distributor $id")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete local distributor: ${e.message}", e)
             }
         }
     }
     
-    private fun updateLocalProduct(id: Long, name: String, distributorId: Long, aliases: String?) {
-        lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                try {
-                    val entity = ProductEntity(
-                        id = id, 
-                        name = name, 
-                        distributorId = distributorId, 
-                        aliases = aliases
-                    )
-                    database.productDao().insert(entity)
-                    Log.d(TAG, "Local DB: Upserted product $id - $name")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to update local product: ${e.message}", e)
-                }
+    private suspend fun updateLocalProduct(id: Long, name: String, distributorId: Long, aliases: String?) {
+        withContext(Dispatchers.IO) {
+            try {
+                val entity = ProductEntity(
+                    id = id, 
+                    name = name, 
+                    distributorId = distributorId, 
+                    aliases = aliases
+                )
+                database.productDao().insert(entity)
+                Log.d(TAG, "Local DB: Upserted product $id - $name")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to update local product: ${e.message}", e)
             }
         }
     }
     
-    private fun deleteLocalProduct(id: Long) {
-        lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                try {
-                    database.productDao().deleteById(id)
-                    Log.d(TAG, "Local DB: Deleted product $id")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to delete local product: ${e.message}", e)
-                }
+    private suspend fun deleteLocalProduct(id: Long) {
+        withContext(Dispatchers.IO) {
+            try {
+                database.productDao().deleteById(id)
+                Log.d(TAG, "Local DB: Deleted product $id")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete local product: ${e.message}", e)
             }
         }
     }
@@ -286,8 +297,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun refreshSessionItems(sessionId: Long) {
-        lifecycleScope.launch(Dispatchers.IO) {
+    /** A burst of item messages needs one more pull, not one each. */
+    private fun refreshSessionItems(sessionId: Long) = sessionPull.request(sessionId)
+
+    private suspend fun pullCurrentSession() {
+        // Without the account id the pull would land in the guest's cache.
+        if (com.darius.listmanager.data.repository.AuthState.userId.value == null) return
+        val workspace = com.darius.listmanager.data.workspace.WorkspaceManager.getInstance(this).currentWorkspace.value
+        com.darius.listmanager.data.workspace.WorkspaceSessionResolver(database).resolve(workspace)
+    }
+
+    private suspend fun pullSessionItems(sessionId: Long) {
+        withContext(Dispatchers.IO) {
             try {
                 com.darius.listmanager.data.workspace.SessionSnapshotStore(database).refresh(sessionId) {
                     com.darius.listmanager.network.RetrofitClient.api.getSessionItems(sessionId)
