@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -45,6 +46,7 @@ fun SessionScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var showClearSheet by remember { mutableStateOf(false) }
+    var showAddSheet by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -103,6 +105,7 @@ fun SessionScreen(
                 SessionFooter(
                     isGenerating = uiState.isGeneratingPdfs,
                     isChecking = uiState.isCheckingBeforePdf,
+                    onAddProduct = { showAddSheet = true },
                     onGenerate = viewModel::requestPrePdfCheck,
                 )
             }
@@ -114,7 +117,16 @@ fun SessionScreen(
             onDelete = ::deleteWithUndo,
             onRetry = viewModel::refresh,
             onRecord = onBack,
+            onAddProduct = { showAddSheet = true },
             modifier = Modifier.padding(padding),
+        )
+    }
+
+    if (showAddSheet) {
+        AddProductSheet(
+            picker = viewModel.productPicker,
+            quantitiesOnList = uiState.items.associate { it.productId to it.quantity },
+            onDismiss = { showAddSheet = false },
         )
     }
 
@@ -166,6 +178,7 @@ internal fun SessionContent(
     onRetry: () -> Unit,
     onRecord: () -> Unit,
     modifier: Modifier = Modifier,
+    onAddProduct: () -> Unit = {},
 ) {
     when {
         state.isLoading -> SkeletonRows(
@@ -184,9 +197,19 @@ internal fun SessionContent(
         state.items.isEmpty() -> AppEmptyState(
             icon = Icons.Rounded.ShoppingCart,
             title = "Lista e goală",
-            message = "Spune ce îți trebuie și produsele apar aici.",
+            message = "Spune ce îți trebuie sau adaugă produsele de mână.",
             modifier = modifier,
-            action = { AppSecondaryButton("Înregistrează", onRecord, Modifier.width(220.dp)) },
+            action = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .widthIn(max = 320.dp)
+                        .fillMaxWidth(),
+                ) {
+                    AppPrimaryButton("Adaugă produs", onAddProduct, icon = Icons.Rounded.Add)
+                    AppSecondaryButton("Înregistrează", onRecord)
+                }
+            },
         )
         else -> {
             val groups = state.items.groupBy { it.distributorId }.values.toList()
@@ -237,21 +260,35 @@ private fun DistributorHeading(name: String, count: Int, modifier: Modifier = Mo
 internal fun SessionFooter(
     isGenerating: Boolean,
     isChecking: Boolean = false,
+    onAddProduct: (() -> Unit)? = null,
     onGenerate: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     Column {
         HorizontalDivider(color = scheme.outline)
         Surface(color = scheme.background) {
-            AppPrimaryButton(
-                text = "Generează PDF-uri",
-                onClick = onGenerate,
-                loading = isChecking || isGenerating,
-                loadingText = if (isChecking) "Se verifică…" else "Se generează…",
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-            )
+            ) {
+                if (onAddProduct != null) {
+                    // Off while PDFs are made: a late product would miss them.
+                    AppSecondaryButton(
+                        text = "Adaugă produs",
+                        onClick = onAddProduct,
+                        enabled = !isChecking && !isGenerating,
+                        icon = Icons.Rounded.Add,
+                    )
+                }
+                AppPrimaryButton(
+                    text = "Generează PDF-uri",
+                    onClick = onGenerate,
+                    loading = isChecking || isGenerating,
+                    loadingText = if (isChecking) "Se verifică…" else "Se generează…",
+                )
+            }
         }
     }
 }

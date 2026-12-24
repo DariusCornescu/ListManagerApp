@@ -9,6 +9,31 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performTextInput
+import com.darius.listmanager.data.local.entity.DistributorEntity
+import com.darius.listmanager.data.local.entity.ProductEntity
+import com.darius.listmanager.ui.screens.AddProductSheet
+import com.darius.listmanager.ui.screens.AddProductSheetContent
+import com.darius.listmanager.ui.viewmodel.PickerFeedback
+import com.darius.listmanager.ui.viewmodel.PickerProduct
+import com.darius.listmanager.ui.viewmodel.PickerSearchState
+import com.darius.listmanager.ui.viewmodel.PickerStatus
+import com.darius.listmanager.ui.viewmodel.ProductPicker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.flowOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -54,6 +79,7 @@ class SessionScreenUiTest {
     private val deleted = mutableListOf<Long>()
     private var retries = 0
     private var records = 0
+    private var addRequests = 0
 
     @Before fun turnAnimationsOff() {
         Settings.Global.putFloat(rule.activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
@@ -84,9 +110,12 @@ class SessionScreenUiTest {
                         onDelete = { deleted += it.id },
                         onRetry = { retries++ },
                         onRecord = { records++ },
+                        onAddProduct = { addRequests++ },
                         modifier = Modifier.weight(1f),
                     )
-                    if (state.items.isNotEmpty()) SessionFooter(generating) {}
+                    if (state.items.isNotEmpty()) {
+                        SessionFooter(generating, onAddProduct = { addRequests++ }) {}
+                    }
                 }
             }
         }
@@ -162,6 +191,171 @@ class SessionScreenUiTest {
         rule.onNodeWithText("Înregistrează").performClick()
 
         assertEquals(1, records)
+    }
+
+    @Test fun empty_offersToAddByTyping() {
+        rule.setContent { Screen(SessionUiState(isLoading = false)) }
+
+        rule.onNodeWithText("Adaugă produs").assertHeightIsAtLeast(48.dp).performClick()
+
+        assertEquals(1, addRequests)
+    }
+
+    @Test fun empty_darkTheme() {
+        rule.setContent { Screen(SessionUiState(isLoading = false), dark = true) }
+
+        rule.onNodeWithText("Adaugă produs").assertExists()
+        shoot("list-empty-dark")
+    }
+
+    @Test fun empty_largeFont() {
+        rule.setContent { LargeFont { Screen(SessionUiState(isLoading = false)) } }
+
+        rule.onNodeWithText("Adaugă produs").assertIsDisplayed()
+        rule.onNodeWithText("Înregistrează").assertIsDisplayed()
+        shoot("list-empty-large-font")
+    }
+
+    @Test fun list_keepsTheAddAction() {
+        rule.setContent { Screen(full) }
+
+        rule.onNodeWithText("Adaugă produs").performClick()
+
+        assertEquals(1, addRequests)
+    }
+
+    @Test fun list_largeFont() {
+        rule.setContent { LargeFont { Screen(full) } }
+
+        rule.onNodeWithText("Adaugă produs").assertIsDisplayed()
+        shoot("list-large-font")
+    }
+
+    @Test fun generating_cannotAddProductsThePdfWouldMiss() {
+        rule.setContent { Screen(full, generating = true) }
+
+        rule.onNodeWithText("Adaugă produs").assertIsNotEnabled()
+    }
+
+    @Composable
+    private fun LargeFont(content: @Composable () -> Unit) {
+        val density = LocalDensity.current.density
+        CompositionLocalProvider(LocalDensity provides Density(density, fontScale = 2f), content = content)
+    }
+
+    private val results = PickerSearchState(
+        PickerStatus.Results,
+        listOf(
+            PickerProduct(101, "Pâine albă", "Distribuitor A"),
+            PickerProduct(104, "Pâine integrală cu semințe 500 g", "Distribuitor A"),
+            PickerProduct(105, "Pesmet de pâine", "Distribuitor B"),
+        ),
+    )
+
+    private val queries = mutableListOf<String>()
+    private val added = mutableListOf<Pair<Long, Int>>()
+
+    @Composable
+    private fun Sheet(search: PickerSearchState, dark: Boolean = false, feedback: PickerFeedback? = null) {
+        AppTheme(darkTheme = dark) {
+            Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
+                AddProductSheetContent(
+                    search = search,
+                    feedback = feedback,
+                    quantitiesOnList = mapOf(101L to 2),
+                    onQueryChange = { queries += it },
+                    onAdd = { product, quantity -> added += product.id to quantity },
+                    onClose = {},
+                )
+            }
+        }
+    }
+
+    @Test fun sheet_showsProductsWithDistributorAndQuantityOnList() {
+        rule.setContent { Sheet(results, feedback = PickerFeedback(1, "Adăugat: Pâine albă × 2")) }
+        rule.onNode(hasSetTextAction()).performTextInput("paine")
+
+        rule.onNodeWithText("Pâine albă").assertExists()
+        rule.onNodeWithText("Distribuitor B").assertExists()
+        rule.onNodeWithText("În listă: 2").assertExists()
+        rule.onNodeWithText("Adăugat: Pâine albă × 2").assertIsDisplayed()
+        assertEquals("paine", queries.last())
+        shoot("add-results-light")
+    }
+
+    @Test fun sheet_darkTheme() {
+        rule.setContent { Sheet(results, dark = true, feedback = PickerFeedback(1, "Adăugat: Pâine albă × 2")) }
+        rule.onNode(hasSetTextAction()).performTextInput("paine")
+
+        rule.onNodeWithText("Pâine albă").assertExists()
+        shoot("add-results-dark")
+    }
+
+    @Test fun sheet_addsTheChosenQuantity_thenStartsFromOneAgain() {
+        rule.setContent { Sheet(results) }
+
+        rule.onNodeWithContentDescription("Scade cantitatea de adăugat").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Crește cantitatea de adăugat")
+            .assertTouchHeightIsEqualTo(48.dp)
+            .assertTouchWidthIsEqualTo(48.dp)
+            .performClick()
+            .performClick()
+        rule.onNodeWithText("Pâine albă").performClick()
+        rule.onNodeWithText("Pesmet de pâine").performClick()
+
+        assertEquals(listOf(101L to 3, 105L to 1), added)
+    }
+
+    @Test fun sheet_emptyQuery_saysWhatToType() {
+        rule.setContent { Sheet(PickerSearchState(PickerStatus.EmptyQuery)) }
+
+        rule.onNodeWithText("Scrie numele sau un sinonim al produsului.").assertExists()
+        shoot("add-empty-query")
+    }
+
+    @Test fun sheet_noResults() {
+        rule.setContent { Sheet(PickerSearchState(PickerStatus.NoResults)) }
+
+        rule.onNodeWithText("Niciun produs găsit").assertExists()
+        shoot("add-no-results")
+    }
+
+    @Test fun sheet_emptyCatalog() {
+        rule.setContent { Sheet(PickerSearchState(PickerStatus.EmptyCatalog)) }
+
+        rule.onNodeWithText("Catalogul e gol").assertExists()
+        shoot("add-empty-catalog")
+    }
+
+    @Test fun sheet_largeFont() {
+        rule.setContent {
+            LargeFont { Sheet(results, feedback = PickerFeedback(1, "Adăugat: Pâine albă × 2")) }
+        }
+
+        rule.onNodeWithText("Pâine albă").assertIsDisplayed()
+        shoot("add-large-font")
+    }
+
+    @Test fun modalSheet_searchesAndAddsSeveralInARow() {
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val adds = mutableListOf<Triple<Long, Long, Int>>()
+        val picker = ProductPicker(
+            scope = scope,
+            products = flowOf(listOf(ProductEntity(101, "Pâine albă", 1), ProductEntity(102, "Lapte 1 L", 1))),
+            distributors = flowOf(listOf(DistributorEntity(1, "Distribuitor A"))),
+            sessionId = { 10L },
+            addToList = { session, product, quantity -> adds += Triple(session, product, quantity) },
+        )
+        rule.setContent { AppTheme(darkTheme = false) { AddProductSheet(picker, emptyMap(), onDismiss = {}) } }
+
+        rule.onNode(hasSetTextAction()).assertIsFocused().performTextInput("paine")
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Pâine albă").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Pâine albă").performClick()
+        rule.onNodeWithText("Pâine albă").performClick()
+
+        assertEquals(listOf(Triple(10L, 101L, 1), Triple(10L, 101L, 1)), adds)
+        rule.onNodeWithText("Adăugat: Pâine albă × 1").assertExists()
+        scope.cancel()
     }
 
     @Test fun generating_cannotBeStartedTwice() {

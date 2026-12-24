@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.local.dao.SessionItemWithProduct
 import com.darius.listmanager.data.repository.*
+import com.darius.listmanager.data.usecase.AddProductUseCase
 import com.darius.listmanager.data.usecase.GeneratePdfsUseCase
 import com.darius.listmanager.data.usecase.PrePdfCheckResult
 import com.darius.listmanager.data.usecase.PrePdfSummary
@@ -16,6 +17,7 @@ import com.darius.listmanager.data.usecase.PreparePrePdfCheckUseCase
 import com.darius.listmanager.data.workspace.SessionEvents
 import com.darius.listmanager.data.workspace.WorkspaceManager
 import com.darius.listmanager.data.workspace.WorkspaceSessionResolver
+import com.darius.listmanager.network.RetrofitClient
 import com.darius.listmanager.sync.SyncService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,6 +66,19 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
 
     private var currentSessionId: Long? = null
+
+    /** Typed search and add, for when voice fails. */
+    val productPicker = ProductPicker(
+        scope = viewModelScope,
+        products = ProductRepository(
+            database.productDao(), pendingOperationRepo, application, RetrofitClient.api,
+        ).getAllFlow(),
+        distributors = DistributorRepository(
+            database.distributorDao(), RetrofitClient.api, pendingOperationRepo, application,
+        ).getAllFlow(),
+        sessionId = { currentSessionId },
+        addToList = AddProductUseCase(sessionRepository)::execute,
+    )
 
     /** Bumped to force a session re-resolve (e.g. after completing a session). */
     private val reloadTrigger = MutableStateFlow(0)
