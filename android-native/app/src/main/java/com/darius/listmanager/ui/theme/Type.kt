@@ -12,7 +12,7 @@ import com.darius.listmanager.R
 
 /**
  * Inter, bundled offline as a single variable TTF (res/font/inter_variable.ttf).
- * We synthesize each weight from the `wght` axis (minSdk 34 supports variable fonts),
+ * We synthesize each weight from the `wght` axis (minSdk 26 supports variable fonts),
  * so we ship one file instead of four static cuts.
  *
  * NOTE: to use discrete static cuts instead, drop inter_regular/medium/semibold/bold.ttf

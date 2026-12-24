@@ -183,7 +183,7 @@ plus a job that runs the Android client against a live backend on PostgreSQL.
 - Android only for the full feature set. The Flutter client has no voice input, no offline
   queue, no PDF generation and no team switching
   ([flutter_ui/README.md](flutter_ui/README.md)).
-- The Android app needs Android 14 or newer (min SDK 34).
+- The Android app needs Android 8.0 or newer (min SDK 26).
 - Speech recognition is the phone's own recognizer, set to Romanian. The backend has a
   transcription endpoint (`/api/speech/transcribe`), but the Android app does not call it yet.
 - The voice benchmark corpus is a handful of cases, too small to state an accuracy figure

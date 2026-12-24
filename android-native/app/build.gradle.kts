@@ -70,7 +70,8 @@ android {
 
     defaultConfig {
         applicationId = "com.darius.listmanager.v2"
-        minSdk = 34
+        // 26: variable fonts and the adaptive-only launcher icon need it.
+        minSdk = 26
         targetSdk = 35
         versionCode = versionCodeOverride ?: 2
         versionName = versionNameOverride ?: versionCodeOverride?.let { "2.0.$it" } ?: "2.0"

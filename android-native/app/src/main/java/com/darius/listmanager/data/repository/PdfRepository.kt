@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
+import android.os.Build
 import android.os.Environment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -178,10 +179,14 @@ class PdfRepository(private val context: Context) {
     }
 
     private fun getPdfDirectory(): File {
-        val directory = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
-            PDF_DIR
-        )
+        // Writing to the shared Documents folder by path needs Android 11. Older versions use the
+        // app's own external folder, which needs no permission and is removed with the app.
+        val documents = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+        } else {
+            context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)
+        }
+        val directory = File(documents, PDF_DIR)
 
         if (!directory.exists()) {
             directory.mkdirs()
