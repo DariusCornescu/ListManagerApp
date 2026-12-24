@@ -29,8 +29,8 @@ object ListeningLoopPolicy {
 
     /**
      * Wait before retry number [attempt] (1-based), doubling each time, or null
-     * once the limit is passed. The caller restarts the count when the recognizer
-     * is ready for speech or returns a result.
+     * once the limit is passed. The caller restarts the count after a result or
+     * silence, but not at ready-for-speech, which also comes before a network error.
      */
     fun retryDelayMillis(attempt: Int): Long? =
         if (attempt > MAX_RETRIES) null else FIRST_RETRY_DELAY_MILLIS shl (attempt - 1)

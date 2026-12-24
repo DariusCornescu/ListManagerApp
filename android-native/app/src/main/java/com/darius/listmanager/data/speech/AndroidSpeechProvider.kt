@@ -95,8 +95,12 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
     ) {
         if (!sessionGate.isCurrent(generation)) return
         when (ListeningLoopPolicy.decide(event, wantListening = true)) {
-            LoopAction.RESTART -> mainHandler.post {
-                if (sessionGate.isCurrent(generation)) beginRecognition(generation)
+            LoopAction.RESTART -> {
+                // A result or silence shows that the recognizer works.
+                retryCount = 0
+                mainHandler.post {
+                    if (sessionGate.isCurrent(generation)) beginRecognition(generation)
+                }
             }
             LoopAction.RETRY_SOON -> {
                 val delayMillis = ListeningLoopPolicy.retryDelayMillis(++retryCount)
@@ -126,9 +130,7 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
     private fun initializeSpeechRecognizer(generation: Long) {
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
             setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {
-                    if (sessionGate.isCurrent(generation)) retryCount = 0
-                }
+                override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
@@ -181,7 +183,6 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
                         val alternatives = matches?.drop(1)?.filter { it.isNotBlank() } ?: emptyList()
                         _speechState.value = SpeechState.Final(text, alternatives)
                     }
-                    retryCount = 0
                     applyPolicy(generation, RecognizerEvent.RESULTS)
                 }
 

@@ -1,7 +1,6 @@
 package com.darius.listmanager.data.speech
 
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ResolveInfo
 import android.content.pm.ServiceInfo
@@ -9,7 +8,6 @@ import android.os.Bundle
 import android.os.Looper
 import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
-import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -20,6 +18,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSpeechRecognizer
@@ -34,7 +33,7 @@ class AndroidSpeechProviderRetryTest {
 
     @Before
     fun setUp() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val context = RuntimeEnvironment.getApplication()
         val service = ComponentName("test.recognizer", "test.recognizer.Service")
         shadowOf(context.packageManager).addResolveInfoForIntent(
             Intent(RecognitionService.SERVICE_INTERFACE),
@@ -98,10 +97,20 @@ class AndroidSpeechProviderRetryTest {
     }
 
     @Test
-    fun readyForSpeech_resetsTheCount() {
+    fun failuresAfterReadyForSpeech_stillReachTheLimit() {
+        repeat(ListeningLoopPolicy.MAX_RETRIES + 1) {
+            shadowOf(latest()).triggerOnReadyForSpeech(Bundle())
+            idle()
+            failAndRetry(1)
+        }
+
+        assertTrue(provider.speechState.valueNow() is SpeechState.Error)
+    }
+
+    @Test
+    fun silence_resetsTheCount() {
         failAndRetry(ListeningLoopPolicy.MAX_RETRIES)
-        shadowOf(latest()).triggerOnReadyForSpeech(Bundle())
-        idle()
+        fail(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
 
         failAndRetry(ListeningLoopPolicy.MAX_RETRIES)
 
