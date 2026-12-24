@@ -378,24 +378,39 @@ class SessionSyncRecoveryTest {
         assertTrue(result.retryable)
         assertEquals(2, db.pendingOperationDao().getUnfinished().size)
     }
-    @Test fun snapshotAndLocalEdit_areSerializedWithoutLosingEdit() = runBlocking {
+    @Test fun editDuringASnapshotRequest_doesNotWaitAndIsNotOverwritten() = runBlocking {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
+        var onServer = dto(2)
+        var requests = 0
         withTimeout(10000) {
             val snapshot = async {
                 SessionSnapshotStore(db).refresh(10) {
-                    entered.complete(Unit)
-                    release.await()
-                    Response.success(listOf(dto(2)))
+                    val answer = Response.success(listOf(onServer))
+                    if (++requests == 1) {
+                        entered.complete(Unit)
+                        release.await()
+                    }
+                    answer
                 }
             }
             entered.await()
-            val edit = async { repo(api(add = { Response.success(dto(3, 6)) })).addOrIncrementItem(10, 7, 1) }
+            val server = api(add = { onServer = dto(3, 6); Response.success(onServer) })
+            repo(server).addOrIncrementItem(10, 7, 1)
             release.complete(Unit)
             assertTrue(snapshot.await())
-            edit.await()
         }
+        assertEquals(2, requests)
         assertEquals(3, db.sessionItemDao().getItem(10, 7)!!.quantity)
+    }
+
+    @Test fun editQueuedDuringASnapshotRequest_isKept() = runBlocking {
+        assertFalse(SessionSnapshotStore(db).refresh(10) {
+            repo(api(add = { error(503) })).addOrIncrementItem(10, 7, 4)
+            Response.success(listOf(dto(2)))
+        })
+        assertEquals(4, db.sessionItemDao().getItem(10, 7)!!.quantity)
+        assertEquals(1, db.pendingOperationDao().getUnfinished().size)
     }
 
     @Test fun temporaryServerError_retriesWithoutChangingIdentity() = runBlocking {

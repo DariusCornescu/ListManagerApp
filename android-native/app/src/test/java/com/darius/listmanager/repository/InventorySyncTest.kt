@@ -335,6 +335,21 @@ class InventorySyncTest {
         assertEquals(9.0, phone.row("Lapte").quantity!!, 0.0)
     }
 
+    @Test fun anEditDuringAServerPull_doesNotWait_andIsKept() = runBlocking {
+        val server = Server()
+        val phone = Phone(server, USER_A)
+        phone.add("Lapte", 1.0)
+        phone.settle()
+
+        val replaced = phone.inventory.refresh(TEAM) {
+            server.api.getInventory(TEAM).also { phone.edit("Lapte", 9.0) }
+        }
+
+        assertFalse(replaced)
+        assertEquals(9.0, phone.row("Lapte").quantity!!, 0.0)
+        assertEquals(1, phone.unfinished().size)
+    }
+
     @Test fun twoPhonesEditingOneRow_conflict_isHeld_andNothingIsLost() = runBlocking {
         val server = Server()
         val a = Phone(server, USER_A)

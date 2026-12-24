@@ -7,10 +7,9 @@ import com.darius.listmanager.data.repository.SessionWriteCoordinator
 import com.darius.listmanager.data.repository.AuthState
 import com.darius.listmanager.data.local.entity.SessionEntity
 import com.darius.listmanager.network.GlobalSessionItemDTO
-import kotlinx.coroutines.sync.withLock
 import retrofit2.Response
 
-/** Pull under the write lock: a response cannot overwrite a newer local edit.
+/** Pull the server's items: a response cannot overwrite a newer local edit.
  * Conservatively defer session snapshots while ANY session intent is unresolved;
  * legacy delete/update payloads do not identify their parent session reliably.
  */
@@ -21,25 +20,30 @@ class SessionSnapshotStore(
     suspend fun refresh(
         sessionId: Long,
         fetch: suspend () -> Response<List<GlobalSessionItemDTO>>,
-    ): Boolean = SessionWriteCoordinator.mutex.withLock {
-        val accountUserId = currentUserId() ?: SessionEntity.GUEST_ACCOUNT_ID
-        val blocked = database.pendingOperationDao().getUnfinishedForUser(accountUserId).any {
-            it.resourceType == "SESSION_ITEM" || it.resourceType == "SESSION"
-        }
-        if (blocked) return@withLock false
-        val response = fetch()
-        val items = response.body()
-        if (!response.isSuccessful || items == null) return@withLock false
-        require(items.all { it.session_id == sessionId }) { "Snapshot session mismatch" }
-        database.withTransaction {
-            database.sessionItemDao().deleteAllInSession(sessionId)
-            items.forEach { item ->
-                database.sessionItemDao().insert(SessionItemEntity(
-                    id = item.id, sessionId = sessionId, productId = item.product_id,
-                    quantity = item.quantity, version = item.version,
-                ))
+    ): Boolean = SessionWriteCoordinator.replaceWithServerRows(
+        readLocal = {
+            val accountUserId = currentUserId() ?: SessionEntity.GUEST_ACCOUNT_ID
+            val blocked = database.pendingOperationDao().getUnfinishedForUser(accountUserId).any {
+                it.resourceType == "SESSION_ITEM" || it.resourceType == "SESSION"
             }
-        }
-        true
-    }
+            if (blocked) null else accountUserId to database.sessionItemDao().getItems(sessionId)
+        },
+        fetch = {
+            val response = fetch()
+            response.body()?.takeIf { response.isSuccessful }?.also { items ->
+                require(items.all { it.session_id == sessionId }) { "Snapshot session mismatch" }
+            }
+        },
+        apply = { items ->
+            database.withTransaction {
+                database.sessionItemDao().deleteAllInSession(sessionId)
+                items.forEach { item ->
+                    database.sessionItemDao().insert(SessionItemEntity(
+                        id = item.id, sessionId = sessionId, productId = item.product_id,
+                        quantity = item.quantity, version = item.version,
+                    ))
+                }
+            }
+        },
+    )
 }

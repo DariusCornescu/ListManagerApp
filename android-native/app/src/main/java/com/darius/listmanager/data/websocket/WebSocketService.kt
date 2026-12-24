@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,8 +42,8 @@ class WebSocketService private constructor() {
     private val _connectionState = MutableStateFlow<WebSocketState>(WebSocketState.Disconnected)
     val connectionState: StateFlow<WebSocketState> = _connectionState.asStateFlow()
     
-    private val _messages = MutableStateFlow<WebSocketMessage?>(null)
-    val messages: StateFlow<WebSocketMessage?> = _messages.asStateFlow()
+    internal val events = LiveEvents()
+    val messages: SharedFlow<WebSocketMessage> = events.messages
 
     private val _onlineUsers = MutableStateFlow<List<OnlineUser>>(emptyList())
     val onlineUsers: StateFlow<List<OnlineUser>> = _onlineUsers.asStateFlow()
@@ -65,6 +66,12 @@ class WebSocketService private constructor() {
     
     fun connect(token: String) = connection.connect(token)
 
+    /** Some messages may not have reached the app, so it should pull the server state. */
+    fun requestResync() = events.requestResync()
+
+    /** Runs [pull] after a reconnect, a return to the foreground or a lost message. */
+    suspend fun collectResyncs(pull: suspend () -> Unit) = events.collectResyncs(pull = pull)
+
     /** For logout: stops the socket and every retry until the next [connect]. */
     fun disconnect() = connection.disconnect()
 
@@ -72,14 +79,18 @@ class WebSocketService private constructor() {
     fun setForeground(foreground: Boolean) {
         Log.d(TAG, if (foreground) "App in foreground" else "App in background")
         connection.setForeground(foreground)
+        // A socket that stayed open may still have missed messages in the background.
+        if (foreground) requestResync()
     }
 
     fun sendPing() {
         connection.current()?.send("ping")
     }
 
-    private fun publishState(state: WebSocketState) {
+    internal fun publishState(state: WebSocketState) {
         _connectionState.value = state
+        // Whatever changed while there was no socket was never sent here.
+        if (state is WebSocketState.Connected) requestResync()
         if (state is WebSocketState.Disconnected || state is WebSocketState.Error) {
             _onlineUsers.value = emptyList()
         }
@@ -286,10 +297,11 @@ class WebSocketService private constructor() {
                         }
                     }
                     
-                    _messages.value = message
+                    message?.let(events::publish)
                     
                 } catch (e: Exception) {
                     Log.e(TAG, "Error parsing message: ${e.message}", e)
+                    requestResync()
                 }
             }
             
