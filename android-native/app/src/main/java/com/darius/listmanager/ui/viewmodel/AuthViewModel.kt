@@ -67,6 +67,9 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         private const val TAG = "AuthViewModel"
         private const val PREF_USERNAME = "saved_username"
         private const val PREF_ROLE = "saved_role"
+
+        /** For account requests that must survive leaving the login screen. */
+        private val accountScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     }
 
     init {
@@ -123,7 +126,8 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     
                     Log.d(TAG, "Login successful for: $username")
 
-                    AuthState.setLoggedIn(true, username, userId = null)
+                    // Known before the first screen opens, so nothing is saved as a guest's.
+                    AuthState.setLoggedIn(true, username, syncService.getAuthenticatedUserId())
 
                     _uiState.value = _uiState.value.copy(
                         isLoggedIn = true,
@@ -252,14 +256,18 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     // ===== PROFILE (Task 6) =====
 
-    /** Loads the real account from the server (username/email/role). */
+    /**
+     * Loads the real account from the server (username/email/role). Outlives this ViewModel,
+     * because a successful login navigates away before the answer arrives.
+     */
     fun loadCurrentUser() {
-        viewModelScope.launch {
+        accountScope.launch {
             _uiState.value = _uiState.value.copy(isProfileLoading = true)
             try {
                 val response = RetrofitClient.api.getCurrentUser()
                 if (response.isSuccessful && response.body() != null) {
                     val user = response.body()!!
+                    if (!isCurrentAccount(user.id)) return@launch
                     AuthState.setUserId(user.id)
                     syncService.saveAuthenticatedUserId(user.id)
                     AuthState.setRole(user.role)
@@ -286,6 +294,10 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    /** False once the user signed out, or someone else signed in, while the answer travelled. */
+    private fun isCurrentAccount(userId: Long): Boolean =
+        AuthState.isLoggedIn.value && (AuthState.userId.value ?: userId) == userId
 
     /** Updates the current account. A blank [newPassword] leaves the password unchanged. */
     fun updateProfile(input: ProfileInput, newPassword: String) {

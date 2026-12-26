@@ -161,6 +161,7 @@ class BackendContractE2ETest {
         val me = api.getCurrentUser()
         assertEquals(200, me.code())
         assertEquals(name, me.body()!!.username)
+        assertEquals("the token names the account", me.body()!!.id, AccessToken.userId(tokens.access_token))
         return Account(api, store, me.body()!!)
     }
 
