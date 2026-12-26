@@ -83,7 +83,7 @@ cd android-native
 ```
 
 The release build is shrunk by R8 (`app/proguard-rules.pro`). After changing the rules or a
-dependency, check the APK for what is only reached by reflection or JNI:
+dependency, check the APK for what is only reached by reflection:
 
 ```bash
 ./gradlew assembleRelease             # with the Firebase settings, dummy values will do

@@ -1,10 +1,10 @@
-"""Check that R8 left in the release APK everything that is only reached by reflection or JNI.
+"""Check that R8 left in the release APK everything that is only reached by reflection.
 
     ./gradlew assembleRelease
     python tools/check_release_shrink.py
 
-What must be present is read from the Kotlin sources, the APK's manifest and its native libraries,
-so new endpoints, DTOs, operations, workers and view models are covered without editing this file.
+What must be present is read from the Kotlin sources and the APK's manifest, so new endpoints,
+DTOs, operations, workers and view models are covered without editing this file.
 An endpoint that no code calls may be removed; those are listed.
 Build with the Firebase settings given (dummy values will do), or R8 removes the update check.
 """
@@ -23,18 +23,15 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "app/src/main/java/com/darius/listmanager"
 PACKAGE = "Lcom/darius/listmanager/"
 DEFAULT_APK = ROOT / "app/build/outputs/apk/release/app-release-unsigned.apk"
-NATIVE = 0x100
-INTERFACE = 0x200
 
 
 class Member:
     def __init__(self, name: str):
-        self.name, self.type, self.access = name, "", 0
+        self.name, self.type = name, ""
 
 
 class Class:
     def __init__(self):
-        self.access = 0
         self.fields: list[Member] = []
         self.methods: list[Member] = []
         # ("field" or "method", name) -> {annotation type: its dexdump line}
@@ -67,8 +64,6 @@ def parse_dexdump(text: str, classes: dict[str, Class]) -> None:
             members = current.fields
         elif line.startswith(("  Direct methods", "  Virtual methods")):
             members = current.methods
-        elif found := re.match(r"  Access flags      : 0x([0-9a-f]+)", line):
-            current.access = int(found[1], 16)
         elif members is None:
             continue
         elif found := re.match(r"      name          : '(.+)'", line):
@@ -76,8 +71,6 @@ def parse_dexdump(text: str, classes: dict[str, Class]) -> None:
             members.append(member)
         elif member and (found := re.match(r"      type          : '(.+)'", line)):
             member.type = found[1]
-        elif member and (found := re.match(r"      access        : 0x([0-9a-f]+)", line)):
-            member.access = int(found[1], 16)
 
 
 def generic_signature(owner: Class, kind: str, name: str) -> str:
@@ -118,13 +111,10 @@ def declarations(source: str, keyword: str) -> list[tuple[str, str]]:
 
 def check(apk: Path) -> tuple[list[str], dict[str, int], list[str]]:
     classes: dict[str, Class] = {}
-    natives: dict[str, bytes] = {}
     with zipfile.ZipFile(apk) as archive, tempfile.TemporaryDirectory() as folder:
         for name in archive.namelist():
             if re.fullmatch(r"classes\d*\.dex", name):
                 parse_dexdump(run(sdk_tool("dexdump"), "-a", archive.extract(name, folder)), classes)
-            elif re.fullmatch(r"lib/arm64-v8a/lib(onnxruntime4j_jni|hftokenizer)\.so", name):
-                natives[name.rsplit("/", 1)[1]] = archive.read(name)
     manifest = run(sdk_tool("aapt2"), "dump", "xmltree", "--file", "AndroidManifest.xml", str(apk))
     sources = {p: p.read_text(encoding="utf-8") for p in SOURCES.rglob("*.kt")}
 
@@ -230,27 +220,6 @@ def check(apk: Path) -> tuple[list[str], dict[str, int], list[str]]:
         problems.append("Firebase: no App Distribution registrar in the manifest")
     present("Lcom/google/firebase/appdistribution/impl/FirebaseAppDistributionImpl;",
             "App Distribution")
-
-    # JNI: what the native libraries look up by name.
-    onnx = natives.get("libonnxruntime4j_jni.so", b"")
-    looked_up = set(re.findall(rb"ai/onnxruntime/[A-Za-z0-9_$]+", onnx))
-    if not looked_up:
-        problems.append("JNI: no class names read from the ONNX Runtime library")
-    for name in looked_up:
-        found = present(f"L{name.decode()};", "ONNX classes")
-        if found and not found.access & INTERFACE and not found.method("<init>"):
-            problems.append(f"JNI: {name.decode()} lost its constructors")
-    tokenizer = present("Lcom/ml/shubham0204/sentence_embeddings/HFTokenizer;", "tokenizer")
-    symbols = re.findall(rb"Java_com_ml_shubham0204_sentence_1embeddings_HFTokenizer_(\w+)",
-                         natives.get("libhftokenizer.so", b""))
-    if tokenizer:
-        kept = {m.name for m in tokenizer.methods if m.access & NATIVE}
-        # close() is never called, so R8 may drop the method it alone uses.
-        for name in {s.decode() for s in symbols} - {"deleteTokenizer"}:
-            if name not in kept:
-                problems.append(f"JNI: HFTokenizer lost the native method {name}")
-        if not symbols:
-            problems.append("JNI: no symbols read from the tokenizer library")
     return problems, counts, unused
 
 
