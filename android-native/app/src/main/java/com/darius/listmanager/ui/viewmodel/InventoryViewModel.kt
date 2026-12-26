@@ -195,16 +195,16 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateItem(item: InventoryItemEntity) {
-        viewModelScope.launch { inventoryRepository.update(item) }
+        viewModelScope.launchEdit { inventoryRepository.update(item) }
     }
 
     fun deleteItem(item: InventoryItemEntity) {
-        viewModelScope.launch { inventoryRepository.delete(item) }
+        viewModelScope.launchEdit { inventoryRepository.delete(item) }
     }
 
     /** Puts a deleted row back, as a new row with the same values. */
     fun restoreItem(item: InventoryItemEntity) {
-        viewModelScope.launch {
+        viewModelScope.launchEdit {
             inventoryRepository.insert(
                 teamId = teamId,
                 name = item.name,
@@ -225,7 +225,7 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun clearList() {
-        viewModelScope.launch {
+        viewModelScope.launchEdit {
             inventoryRepository.clear(teamId)
             _uiState.value = _uiState.value.copy(message = "Listă nouă")
         }

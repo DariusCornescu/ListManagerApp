@@ -33,6 +33,8 @@ import java.util.UUID
  *
  * Item mutations are serialized through [mutex] so two rapid taps can't both
  * capture the same optimistic-lock version (the second would silently 409).
+ * An edit can wait there for a request to end, so everything it depends on (row, quantity,
+ * list id) is read after the wait. Callers keep it running if the screen is left meanwhile.
  */
 class SessionRepository(
     private val sessionDao: SessionDao,
@@ -47,6 +49,26 @@ class SessionRepository(
 
     private fun accountScope(): Long =
         currentUserId() ?: SessionEntity.GUEST_ACCOUNT_ID
+
+    /**
+     * Runs [block] once earlier edits are done. It gets the account that made the edit, because
+     * someone else may be signed in after the wait, and the id the list has by then.
+     */
+    private suspend fun edit(sessionId: Long, block: suspend (account: Long, listId: Long) -> Unit) {
+        val account = accountScope()
+        mutex.withLock { block(account, currentId(sessionId)) }
+    }
+
+    /** Sent later, in order: behind unsent work, or once the account that made it signs in again. */
+    private suspend fun mustWait(account: Long): Boolean =
+        pendingOps.getUnfinished(account).isNotEmpty() || accountScope() != account
+
+    /** The list's id now: one made offline is replaced by its server copy when it is sent. */
+    private suspend fun currentId(sessionId: Long): Long {
+        if (sessionId >= 0) return sessionId
+        val serverId = SessionWriteCoordinator.serverIdOf(sessionId) ?: return sessionId
+        return if (sessionDao.getById(sessionId) == null) serverId else sessionId
+    }
 
     fun getActiveSessionFlow(teamId: Long?): Flow<SessionEntity?> =
         sessionDao.getActiveSessionFlow(accountScope(), teamId)
@@ -121,24 +143,25 @@ class SessionRepository(
     suspend fun completeSession(sessionId: Long) = sessionDao.completeSession(sessionId)
 
     /** Complete locally and persist an idempotent completion intent first. */
-    suspend fun completeSessionWriteThrough(sessionId: Long) = mutex.withLock {
-        val waiting = pendingOps.getUnfinished().isNotEmpty() || sessionId <= 0
+    suspend fun completeSessionWriteThrough(sessionId: Long) = edit(sessionId) { account, listId ->
+        val waiting = mustWait(account) || listId <= 0
         var operationId = 0L
         transaction.run {
-            sessionDao.completeSession(sessionId)
+            sessionDao.completeSession(listId)
             operationId = pendingOps.queueOperation(
                 OperationType.COMPLETE_SESSION,
                 ResourceType.SESSION,
-                sessionId,
-                OperationData.CompleteSession(sessionId),
+                listId,
+                OperationData.CompleteSession(listId),
+                userId = account,
             )
             if (waiting) pendingOps.markAsWaiting(operationId)
         }
-        if (waiting) return@withLock
+        if (waiting) return@edit
 
         pendingOps.markAsInProgress(operationId)
         try {
-            val response = api.completeSession(sessionId)
+            val response = api.completeSession(listId)
             if (response.isSuccessful) {
                 pendingOps.deleteById(operationId)
             } else if (response.code() == 408 || response.code() == 429 || response.code() >= 500) {
@@ -162,14 +185,40 @@ class SessionRepository(
         return sessionItemDao.getItemsWithProduct(sessionId)
     }
 
-    suspend fun addOrIncrementItem(sessionId: Long, productId: Long, quantity: Int = 1) = mutex.withLock {
-        val operation = OperationData.AddSessionItem(sessionId, productId, quantity).withOperationIdentity()
-        persistAndSend(operation, forceWaiting = sessionId < 0) {
-            sessionItemDao.addOrIncrement(sessionId, productId, quantity)
+    suspend fun addOrIncrementItem(
+        sessionId: Long,
+        productId: Long,
+        quantity: Int = 1,
+    ) = edit(sessionId) { account, listId ->
+        val operation = OperationData.AddSessionItem(listId, productId, quantity).withOperationIdentity()
+        persistAndSend(account, operation, forceWaiting = listId < 0) {
+            sessionItemDao.addOrIncrement(listId, productId, quantity)
         }
     }
 
-    suspend fun setItemQuantity(sessionId: Long, productId: Long, quantity: Int) = mutex.withLock {
+    suspend fun setItemQuantity(sessionId: Long, productId: Long, quantity: Int) = edit(sessionId) { account, listId ->
+        writeQuantity(account, listId, productId, quantity)
+    }
+
+    /**
+     * Adds [by] to what the list holds once this edit's turn comes, so quick taps all count.
+     * Does nothing if the product is gone. The quantity stops at [atLeast]; 0 removes the product.
+     */
+    suspend fun changeItemQuantity(
+        sessionId: Long,
+        productId: Long,
+        by: Int,
+        atLeast: Int = 0,
+    ) = edit(sessionId) { account, listId ->
+        val before = sessionItemDao.getItem(listId, productId)?.quantity ?: return@edit
+        val quantity = (before + by).coerceAtLeast(atLeast)
+        if (quantity != before) writeQuantity(account, listId, productId, quantity)
+    }
+
+    /** By product, because a new row gets another id when the server answers. */
+    suspend fun deleteItem(sessionId: Long, productId: Long) = setItemQuantity(sessionId, productId, 0)
+
+    private suspend fun writeQuantity(account: Long, sessionId: Long, productId: Long, quantity: Int) {
         val existing = sessionItemDao.getItem(sessionId, productId)
         if (quantity > 0) {
             val operation = if (existing == null) {
@@ -177,13 +226,14 @@ class SessionRepository(
             } else {
                 OperationData.UpdateSessionItem(existing.id, quantity, existing.version)
             }.withOperationIdentity()
-            persistAndSend(operation, forceWaiting = sessionId < 0) {
+            persistAndSend(account, operation, forceWaiting = sessionId < 0) {
                 sessionItemDao.setQuantity(sessionId, productId, quantity)
             }
-            return@withLock
+            return
         }
-        if (existing == null) return@withLock
+        if (existing == null) return
         persistRemoval(
+            account,
             OperationData.DeleteSessionItem(existing.id),
             forceWaiting = sessionId < 0,
         ) {
@@ -192,21 +242,24 @@ class SessionRepository(
     }
 
     private suspend fun persistAndSend(
+        account: Long,
         operation: OperationData,
         forceWaiting: Boolean = false,
         localWrite: suspend () -> Unit,
     ) {
         var operationId = 0L
-        val waiting = pendingOps.getUnfinished().isNotEmpty() || forceWaiting
+        val waiting = mustWait(account) || forceWaiting
         transaction.run {
             localWrite()
             operationId = when (operation) {
                 is OperationData.AddSessionItem -> pendingOps.queueOperation(
                     OperationType.ADD_SESSION_ITEM, ResourceType.SESSION_ITEM,
-                    sessionItemDao.getItem(operation.sessionId, operation.productId)?.id, operation
+                    sessionItemDao.getItem(operation.sessionId, operation.productId)?.id, operation,
+                    userId = account,
                 )
                 is OperationData.UpdateSessionItem -> pendingOps.queueOperation(
-                    OperationType.UPDATE_SESSION_ITEM, ResourceType.SESSION_ITEM, operation.itemId, operation
+                    OperationType.UPDATE_SESSION_ITEM, ResourceType.SESSION_ITEM, operation.itemId, operation,
+                    userId = account,
                 )
                 else -> error("Not an item write")
             }
@@ -237,35 +290,31 @@ class SessionRepository(
         }
     }
 
-    suspend fun deleteItem(itemId: Long) = mutex.withLock {
-        val row = sessionItemDao.getById(itemId) ?: return@withLock
+    suspend fun clearSession(sessionId: Long) = edit(sessionId) { account, listId ->
         persistRemoval(
-            OperationData.DeleteSessionItem(itemId),
-            forceWaiting = row.sessionId < 0,
-        ) { sessionItemDao.deleteById(itemId) }
-    }
-
-    suspend fun clearSession(sessionId: Long) = mutex.withLock {
-        persistRemoval(
-            OperationData.ClearSession(sessionId),
-            forceWaiting = sessionId < 0,
-        ) { sessionItemDao.deleteAllInSession(sessionId) }
+            account,
+            OperationData.ClearSession(listId),
+            forceWaiting = listId < 0,
+        ) { sessionItemDao.deleteAllInSession(listId) }
     }
 
     private suspend fun persistRemoval(
+        account: Long,
         operation: OperationData,
         forceWaiting: Boolean = false,
         localWrite: suspend () -> Unit,
     ) {
         var id = 0L
-        val waiting = pendingOps.getUnfinished().isNotEmpty() || forceWaiting
+        val waiting = mustWait(account) || forceWaiting
         transaction.run {
             localWrite()
             id = when (operation) {
                 is OperationData.DeleteSessionItem -> pendingOps.queueOperation(
-                    OperationType.DELETE_SESSION_ITEM, ResourceType.SESSION_ITEM, operation.itemId, operation)
+                    OperationType.DELETE_SESSION_ITEM, ResourceType.SESSION_ITEM, operation.itemId, operation,
+                    userId = account)
                 is OperationData.ClearSession -> pendingOps.queueOperation(
-                    OperationType.CLEAR_SESSION, ResourceType.SESSION, operation.sessionId, operation)
+                    OperationType.CLEAR_SESSION, ResourceType.SESSION, operation.sessionId, operation,
+                    userId = account)
                 else -> error("Not a removal")
             }
             if (waiting) pendingOps.markAsWaiting(id)

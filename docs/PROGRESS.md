@@ -5,6 +5,31 @@ Newest entries on top.
 
 ---
 
+## 2026-12-26 - Phone: edits made while another one is being sent
+
+One branch per pull request, each on top of the one before.
+
+An edit still waits for the one before it to be sent. These changes make sure the wait loses
+nothing.
+
+**Changed**
+- `fix/edits-survive-waiting`: leaving the screen no longer drops an edit that waits its turn, on
+  the list, in Inventar, by voice and in "De rezolvat". Quick taps on plus all count: a tap sends
+  "one more" instead of the number on screen plus one. Undoing an add works the same way. Minus
+  stops at 1; removing is the other button.
+- The same branch: deleting a product while its add is being sent used to do nothing, and an edit
+  on an offline list just as it got its server id was lost or closed the app. Both now reach the
+  right row. An edit that waits through a sign-out stays with the account that made it.
+
+**Checked**
+- The full Android unit suite, debug and release, and the preview build. Not run on a phone.
+
+**Next**
+- Send edits separately, so a new edit never waits for the network. It changes the order in which
+  edits are sent, so it starts after this version has been used in the shop.
+
+---
+
 ## 2026-12-26 - Server: size limits, clear errors, password rules
 
 One branch per pull request, each on top of the one before. No migration.

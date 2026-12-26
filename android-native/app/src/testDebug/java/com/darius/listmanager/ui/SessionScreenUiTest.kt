@@ -75,7 +75,7 @@ class SessionScreenUiTest {
     private val flour = SessionItemWithProduct(3, 10, 103, "Făină albă 1 kg", 2, "Distribuitor B", 3)
     private val full = SessionUiState(items = listOf(bread, milk, flour), isLoading = false)
 
-    private val quantities = mutableListOf<Pair<Long, Int>>()
+    private val steps = mutableListOf<Pair<Long, Int>>()
     private val deleted = mutableListOf<Long>()
     private var retries = 0
     private var records = 0
@@ -106,7 +106,7 @@ class SessionScreenUiTest {
                     AppTopBar("Lista curentă", subtitle = sessionSubtitle(state), onBack = {})
                     SessionContent(
                         state = state,
-                        onQuantityChange = { item, quantity -> quantities += item.id to quantity },
+                        onQuantityStep = { item, step -> steps += item.id to step },
                         onDelete = { deleted += it.id },
                         onRetry = { retries++ },
                         onRecord = { records++ },
@@ -145,7 +145,7 @@ class SessionScreenUiTest {
         rule.onNodeWithContentDescription("Crește cantitatea pentru Pâine albă").performClick()
         rule.onNodeWithContentDescription("Scade cantitatea pentru Pâine albă").performClick()
 
-        assertEquals(listOf(1L to 3, 1L to 1), quantities)
+        assertEquals(listOf(1L to 1, 1L to -1), steps)
     }
 
     @Test fun minusAtOne_becomesDelete_soSwipingIsntTheOnlyWay() {
@@ -155,7 +155,7 @@ class SessionScreenUiTest {
         rule.onNodeWithContentDescription("Șterge Lapte 1 L").performClick()
 
         assertEquals(listOf(2L), deleted)
-        assertEquals(emptyList<Pair<Long, Int>>(), quantities)
+        assertEquals(emptyList<Pair<Long, Int>>(), steps)
     }
 
     @Test fun swipingLeft_deletesTheRow() {

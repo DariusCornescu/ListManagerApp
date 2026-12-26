@@ -179,7 +179,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     @VisibleForTesting
     internal fun processSpokenText(spokenText: String, alternatives: List<String> = emptyList()) {
-        viewModelScope.launch {
+        viewModelScope.launchEdit {
             _uiState.value = _uiState.value.copy(isProcessing = true)
 
             try {
@@ -301,7 +301,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             canUndoLastAdded = false,
             sessionAddedCount = (_uiState.value.sessionAddedCount - 1).coerceAtLeast(0),
         )
-        viewModelScope.launch {
+        viewModelScope.launchEdit {
             try {
                 undoAddUseCase.execute(last.sessionId, last.productId, last.quantity)
                 // Only an add voice made by itself says anything about the matching.
@@ -316,7 +316,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun pickSuggestion(candidate: RankedProduct) {
         val prompt = _uiState.value.suggestionPrompt ?: return
         _uiState.value = _uiState.value.copy(suggestionPrompt = null)
-        viewModelScope.launch {
+        viewModelScope.launchEdit {
             try {
                 addProductUseCase.execute(prompt.sessionId, candidate.product.id, prompt.quantity)
                 needsReviewRepository.deleteById(prompt.reviewId)

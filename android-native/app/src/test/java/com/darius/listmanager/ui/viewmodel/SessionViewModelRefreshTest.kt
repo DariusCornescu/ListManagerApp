@@ -75,8 +75,27 @@ class SessionViewModelRefreshTest {
         assertEquals(listOf(7L), state.items.map { it.productId })
         assertFalse(state.isLoading)
 
-        viewModel.updateQuantity(7, 5)
+        viewModel.changeQuantity(state.items.single(), by = 3)
         waitUntil("the new quantity") { state.items.single().quantity == 5 }
+    }
+
+    @Test
+    fun quickTapsBeforeLeavingTheScreen_areAllSaved() {
+        val shown = state.items.single()
+        // Stands for an earlier edit that is still being sent.
+        assertTrue(SessionWriteCoordinator.mutex.tryLock())
+
+        viewModel.changeQuantity(shown, by = 1)
+        viewModel.changeQuantity(shown, by = 1)
+        shadowOf(Looper.getMainLooper()).idle()
+        viewModel.viewModelScope.cancel()
+        SessionWriteCoordinator.mutex.unlock()
+
+        waitUntil("both taps") {
+            var saved = 0
+            inDatabase { saved = database.sessionItemDao().getItem(shown.sessionId, 7)!!.quantity }
+            saved == 4
+        }
     }
 
     @Test
