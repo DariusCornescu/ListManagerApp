@@ -54,7 +54,7 @@ UI tests with test data (more in [docs/images/](docs/images/)).
 
 ```mermaid
 flowchart LR
-    mic["Microphone<br/>Android speech recognizer (ro-RO)"] --> rank["On-device ranker<br/>ProductRanker + embeddings"]
+    mic["Microphone<br/>Android speech recognizer (ro-RO)"] --> rank["On-device ranker<br/>ProductRanker"]
     rank --> room[("Room<br/>catalog, session, outbox")]
     room --> pdf["One PDF<br/>per distributor"]
     room -- "REST + item version<br/>(409 on conflict)" --> api["FastAPI"]
@@ -71,12 +71,11 @@ backend paths to `backend-fastapi/app/`.
    (`util/PhraseSegmenter.kt`), reads spoken quantities (`util/SpokenQuantity.kt`) and ranks
    the catalog with `util/ProductRanker.kt`. The ranker combines Levenshtein, Jaccard,
    phonetic, prefix and number-aware scores from `util/SimilarityEngine.kt` over text
-   normalized by `util/TextNorm.kt`. A bundled multilingual sentence-embedding model
-   (`data/embedding/EmbeddingModel.kt`, ONNX Runtime) adds semantic candidates; without the
-   model files, matching uses the fuzzy scores alone.
-3. **Decision.** A top score of 0.82 or more with no close runner-up is added directly. From
-   0.60, or for a clear leader from 0.50, up to five suggestions are shown. Anything lower is
-   stored as an unknown product.
+   normalized by `util/TextNorm.kt`.
+3. **Decision.** A product is added directly only when it accounts for everything that was
+   said, sizes and numbers included, and no other product does (`util/AutoAddPolicy.kt`).
+   Otherwise up to five suggestions are shown, those with every spoken word first. A phrase
+   that resembles no product is stored as an unknown product.
 4. **Local write and sync.** The item is written to Room (`data/local/`) and queued as a
    pending operation. `sync/SyncWorker.kt` and `sync/SyncService.kt` send the queue to the API
    (`routers/sessions.py`), which records each change in an operation log (`sync_ops.py`) and
@@ -91,7 +90,7 @@ All matching happens on the phone; the server never ranks products.
 
 | Part | Technology |
 | --- | --- |
-| Android app | Kotlin 2.1, Jetpack Compose with Material 3, Room, WorkManager, Retrofit and OkHttp, ONNX Runtime; min SDK 34 |
+| Android app | Kotlin 2.1, Jetpack Compose with Material 3, Room, WorkManager, Retrofit and OkHttp; min SDK 34 |
 | Backend | Python 3.11, FastAPI, SQLAlchemy 2, Alembic, Pydantic 2; PostgreSQL in production, SQLite in development |
 | Auth and real-time | JWT (PyJWT) with rotating refresh tokens, bcrypt, slowapi rate limiting, WebSocket |
 | Hosting and delivery | Render (API, PostgreSQL, daily backup job to Cloudflare R2), Firebase App Distribution for Android builds, GitHub Actions |
@@ -149,11 +148,7 @@ Copy-Item app\src\main\java\com\darius\listmanager\network\ApiConfig.kt.example 
 
 `ApiConfig.kt` is git-ignored and the project does not compile without it; edit it to point at
 your backend (`http://10.0.2.2:8000/` from the emulator). Details are in
-[android-native/README.md](android-native/README.md). The embedding model files are not in
-git; fetch them as described in
-[app/src/main/assets/README.md](android-native/app/src/main/assets/README.md), or the app runs
-with fuzzy matching only.
-
+[android-native/README.md](android-native/README.md). 
 ## Tests
 
 | Part | Command | What runs |

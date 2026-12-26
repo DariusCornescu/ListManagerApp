@@ -5,8 +5,6 @@ import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.darius.listmanager.data.embedding.EmbeddingBackfill
-import com.darius.listmanager.data.embedding.EmbeddingModel
 import com.darius.listmanager.data.learning.MatchCounter
 import com.darius.listmanager.data.learning.MatchLearningStore
 import com.darius.listmanager.data.local.AppDatabase
@@ -24,7 +22,6 @@ import com.darius.listmanager.util.AliasPhrase
 import com.darius.listmanager.util.RankedProduct
 import com.darius.listmanager.util.SensitiveLog
 import com.darius.listmanager.util.SpokenQuantity
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -84,12 +81,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     )
     private val unknownRepository = UnknownRepository(database.unknownDao())
     private val needsReviewRepository = NeedsReviewRepository(database.needsReviewDao())
-    private val embeddingModel = EmbeddingModel.getInstance(application)
-    private val productEmbeddingRepository = ProductEmbeddingRepository(database.productEmbeddingDao())
-    private val resolveSpokenProductUseCase =
-        ResolveSpokenProductUseCase(productRepository, embeddingModel, productEmbeddingRepository)
-    private val embeddingBackfill =
-        EmbeddingBackfill(database.productDao(), productEmbeddingRepository, embeddingModel)
+    private val resolveSpokenProductUseCase = ResolveSpokenProductUseCase(productRepository)
     private val addProductUseCase = AddProductUseCase(sessionRepository)
     private val undoAddUseCase = UndoAddUseCase(sessionRepository)
     private val workspaceManager = WorkspaceManager.getInstance(application)
@@ -153,11 +145,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             needsReviewRepository.getAllFlow().collect { items ->
                 _uiState.value = _uiState.value.copy(reviewCount = items.size)
             }
-        }
-
-        // Warm the embedding cache in the background (no-op if model unavailable)
-        viewModelScope.launch(Dispatchers.IO) {
-            embeddingBackfill.run()
         }
 
         // Prepare the catalog for matching now, so the first dictated phrase does not wait for it.
