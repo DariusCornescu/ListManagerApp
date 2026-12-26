@@ -218,3 +218,50 @@ It prints `VOICE_SEGMENT_PREFILTER` with how many utterances were cut the same b
 the time each took. Differences are printed with real product names, so keep that output
 local. With the 3,196-product catalog from the S25 in November 2026: 400/400 the same,
 164.6 s for the whole catalog against 10.7 s for the candidates on a desktop JVM.
+
+## From the phrase to the list
+
+The ranker can put the right product first and the list can still end up wrong: the phrase
+may be cut in the wrong place, the catalog search may hide the product, or the app may add
+something without asking when it should ask. `PipelineAccuracyTest` grades that whole path,
+for the shopping list and for the inventory, on invented catalogs:
+
+```powershell
+.\gradlew testDebug --tests "com.darius.listmanager.benchmark.PipelineAccuracyTest"
+```
+
+Each case in `voice-benchmark/pipeline.json` names what was said and the products expected,
+and records in `today` the grade it gets now, from best to worst:
+
+| Grade | Meaning |
+| --- | --- |
+| `right` | Added what was said, asked where only the person can tell, or added nothing for a product the catalog does not have |
+| `asked` | The product is among the suggestions: one tap more than needed |
+| `miscut` | Cut into another number of products than were said |
+| `lost` | A product that was said is neither added nor offered |
+| `wrong` | Something not said, or another quantity of it, was added without asking |
+
+A change that moves a case either way fails until `today` is updated, so its diff shows what
+it did. Do not merge a change that moves a case to `wrong`.
+
+### On the real catalog
+
+`LocalCatalogPipelineTest` makes phrases from the product names in `LISTMANAGER_CATALOG_JSON`
+(the same file as above) and counts how they end. It asserts nothing and is skipped without
+the file. Per-phrase results go to `app/build/pipeline-accuracy/`, which stays local because
+they hold real names. `guess` means another product with all the spoken words was added.
+
+The first two or three words of a name and its size were "said", without supplier codes, so
+these figures compare one version of the app with another. They are not the accuracy of real
+dictation. Before any change, with 3,196 products in December 2026:
+
+| Phrases | Right | Asked | Guess | Lost | Wrong |
+| --- | --- | --- | --- | --- | --- |
+| Name and size as written (300) | 134 | 121 | 9 | 15 | 21 |
+| The same with misheard letters (300) | 74 | 142 | 7 | 66 | 11 |
+| A size no such product has (293) | 161 | | | | 132 |
+| A product the catalog lacks (183) | 136 | | | | 47 |
+| Inventory line, name and size (300) | 144 | | 36 | 116 | 4 |
+| Inventory line, a size no such product has (293) | 216 | | | | 77 |
+
+Of 80 phrases with two or three products joined by "și", 44 were cut into the right number.
