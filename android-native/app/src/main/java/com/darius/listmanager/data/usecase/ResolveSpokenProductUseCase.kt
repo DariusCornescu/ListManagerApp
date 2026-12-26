@@ -13,10 +13,6 @@ import com.darius.listmanager.util.ScoringWeights
 import com.darius.listmanager.util.SensitiveLog
 import com.darius.listmanager.util.SpokenQuantity
 import com.darius.listmanager.util.TextNorm
-import com.darius.listmanager.data.embedding.EmbeddingModel
-import com.darius.listmanager.data.repository.ProductEmbeddingRepository
-import com.darius.listmanager.util.EmbeddingSearch
-import com.darius.listmanager.util.VectorMath
 import com.darius.listmanager.util.PreparedCatalog
 import com.darius.listmanager.util.PreparedCatalogCache
 import kotlinx.coroutines.CoroutineDispatcher
@@ -54,8 +50,6 @@ sealed class ResolveResult {
  */
 class ResolveSpokenProductUseCase(
     private val productRepository: ProductRepository,
-    private val embeddingModel: EmbeddingModel? = null,
-    private val embeddingRepository: ProductEmbeddingRepository? = null,
     // Scoring the whole catalog takes seconds on a phone, so callers on the main
     // thread must not run it themselves.
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default
@@ -70,7 +64,6 @@ class ResolveSpokenProductUseCase(
         private const val CLEAR_LEADER_THRESHOLD = 0.50
         private const val CLEAR_LEADER_MARGIN = 0.20
         private const val MAX_SUGGESTIONS = 5
-        private const val EMB_TOP_K = 10
         // Timings only, never the spoken text, so it is safe in release logs.
         private const val TIMING_TAG = "DictationTiming"
 
@@ -341,36 +334,16 @@ class ResolveSpokenProductUseCase(
 
         android.util.Log.d("ResolveUseCase", "Candidate products: ${fullCatalog?.products?.size ?: ftsResults.size}")
 
-        // Step 3.5: Semantic retrieval (hybrid). If no model/vectors, this is a no-op.
-        var embeddingScores: Map<Long, Double> = emptyMap()
-        var embeddingCandidates: List<ProductEntity> = emptyList()
-        val queryVec = embeddingModel?.embed(spokenText)
-        if (queryVec != null && embeddingRepository != null) {
-            val cached = embeddingRepository.getAllForVersion(EmbeddingModel.MODEL_VERSION)
-            if (cached.isNotEmpty()) {
-                embeddingScores = cached.associate { (id, vec) ->
-                    id to VectorMath.cosineSimilarity(queryVec, vec).toDouble()
-                }
-                val topIds = EmbeddingSearch.topK(queryVec, cached, EMB_TOP_K).map { it.productId }.toSet()
-                if (topIds.isNotEmpty()) {
-                    val localById = productRepository.getAllLocal().associateBy { it.id }
-                    embeddingCandidates = topIds.mapNotNull { localById[it] }
-                }
-            }
-        }
-
-        // Step 4: Rank products across all hypotheses (fuzzy + embedding), keeping
+        // Step 4: Rank products across all hypotheses, keeping
         // each product's best score so a bad top guess can't bury a good match.
-        // The local catalog already holds every embedding candidate.
         val rankedProducts = if (fullCatalog != null) {
             if (fullCatalog.products.isEmpty()) {
                 android.util.Log.d("ResolveUseCase", "No candidates -> Unknown")
                 return ResolveResult.Unknown(spokenText)
             }
-            rankLocalCatalog(hypotheses, fullCatalog, embeddingScores, embeddingCandidates)
+            rankLocalCatalog(hypotheses, fullCatalog)
         } else {
-            val allCandidates = (ftsResults + embeddingCandidates).distinctBy { it.id }
-            ProductRanker.rankAcross(hypotheses, allCandidates, embeddingScores)
+            ProductRanker.rankAcross(hypotheses, ftsResults)
         }
         android.util.Log.d("ResolveUseCase", "Ranked ${rankedProducts.size} products")
 
@@ -424,16 +397,9 @@ class ResolveSpokenProductUseCase(
      * the phrase, so they go first. The whole catalog is scored when none of them is good
      * enough to be shown: the index can miss a product whose words were all misheard.
      */
-    private fun rankLocalCatalog(
-        hypotheses: List<String>,
-        catalog: PreparedCatalog,
-        embeddingScores: Map<Long, Double>,
-        embeddingCandidates: List<ProductEntity>,
-    ): List<RankedProduct> {
-        val indexed = ProductRanker.rankCandidates(
-            hypotheses, catalog, embeddingScores, embeddingCandidates.map { it.id }.toSet(),
-        )
+    private fun rankLocalCatalog(hypotheses: List<String>, catalog: PreparedCatalog): List<RankedProduct> {
+        val indexed = ProductRanker.rankCandidates(hypotheses, catalog)
         val found = indexed.isNotEmpty() && indexed.first().score >= SUGGESTIONS_THRESHOLD
-        return if (found) indexed else ProductRanker.rankAcross(hypotheses, catalog, embeddingScores)
+        return if (found) indexed else ProductRanker.rankAcross(hypotheses, catalog)
     }
 }
