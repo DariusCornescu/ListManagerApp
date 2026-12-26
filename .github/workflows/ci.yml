@@ -44,6 +44,8 @@ jobs:
               - '.github/workflows/ci.yml'
             android:
               - 'android-native/**'
+              - '.github/robolectric-jars.txt'
+              - '.github/scripts/fetch_robolectric_jars.py'
               - '.github/workflows/ci.yml'
             flutter:
               - 'flutter_ui/**'
@@ -111,6 +113,13 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-${{ hashFiles('.github/robolectric-jars.txt') }}
+      - name: Android jars for Robolectric, with retries
+        working-directory: .
+        run: python .github/scripts/fetch_robolectric_jars.py
       - name: Tool tests (16 KB checker, voice corpus)
         run: python -m unittest discover -s tools -p "test_*.py"
       - run: cp app/src/main/java/com/darius/listmanager/network/ApiConfig.kt.example app/src/main/java/com/darius/listmanager/network/ApiConfig.kt
@@ -256,6 +265,12 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: gradle
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-${{ hashFiles('.github/robolectric-jars.txt') }}
+      - name: Android jars for Robolectric, with retries
+        run: python .github/scripts/fetch_robolectric_jars.py
       - name: Android client against the live backend
         working-directory: android-native
         env:
