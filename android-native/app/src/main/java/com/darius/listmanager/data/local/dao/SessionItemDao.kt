@@ -25,7 +25,7 @@ interface SessionItemDao {
     JOIN products p ON si.productId = p.id
     JOIN distributors d ON p.distributorId = d.id
     WHERE si.sessionId = :sessionId
-    ORDER BY si.id DESC
+    ORDER BY si.id < 0 DESC, ABS(si.id) DESC
 """)
     fun getItemsWithProductFlow(sessionId: Long): Flow<List<SessionItemWithProduct>>
 
@@ -51,7 +51,7 @@ interface SessionItemDao {
     @Query("SELECT * FROM session_items WHERE id = :id")
     suspend fun getById(id: Long): SessionItemEntity?
 
-    @Query("SELECT * FROM session_items WHERE sessionId = :sessionId ORDER BY id ASC")
+    @Query("SELECT * FROM session_items WHERE sessionId = :sessionId ORDER BY id < 0, ABS(id)")
     suspend fun getItems(sessionId: Long): List<SessionItemEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -72,13 +72,17 @@ interface SessionItemDao {
     @Query("UPDATE session_items SET sessionId = :serverSessionId WHERE sessionId = :localSessionId")
     suspend fun moveToSession(localSessionId: Long, serverSessionId: Long)
 
+    private suspend fun insertLocal(sessionId: Long, productId: Long, quantity: Int) {
+        insert(SessionItemEntity(SessionItemEntity.newLocalId(), sessionId, productId, quantity))
+    }
+
     @Transaction
     suspend fun addOrIncrement(sessionId: Long, productId: Long, quantityToAdd: Int = 1) {
         val existing = getItem(sessionId, productId)
         if (existing != null) {
             update(existing.copy(quantity = existing.quantity + quantityToAdd))
         } else {
-            insert(SessionItemEntity(sessionId = sessionId, productId = productId, quantity = quantityToAdd))
+            insertLocal(sessionId, productId, quantityToAdd)
         }
     }
 
@@ -92,7 +96,7 @@ interface SessionItemDao {
                 update(existing.copy(quantity = quantity))
             }
         } else if (quantity > 0) {
-            insert(SessionItemEntity(sessionId = sessionId, productId = productId, quantity = quantity))
+            insertLocal(sessionId, productId, quantity)
         }
     }
 }

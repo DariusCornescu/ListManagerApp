@@ -67,6 +67,26 @@ One branch per pull request, each on top of the one before.
 
 ---
 
+## 2026-12-26 - Offline list edits stay on their own product
+
+**Changed**
+- `fix/offline-item-ids`: a list row the server has not seen yet now has a negative id. It used to
+  take the next free positive number, which the server could give to another row when a teammate
+  added something meanwhile. A later offline edit then changed, or deleted, the wrong product.
+  No database migration: rows already on the phone keep their ids.
+
+**Checked**
+- `SessionSyncRecoveryTest` replays both cases. Before the fix, a quantity of 20 for one product
+  reached the next one, and deleting one product deleted the other.
+- Not on a phone.
+
+**Open questions**
+- Products and distributors created offline (admins only) still use positive local ids.
+- Offline edits already queued when the app updates can still hit the old problem. Let the phones
+  sync before updating.
+
+---
+
 ## 2026-12-26 - Matching: ask instead of adding the wrong product
 
 One branch per pull request, each on top of the one before.
