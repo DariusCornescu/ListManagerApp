@@ -185,6 +185,21 @@ class AndroidSpeechProviderStopTest {
     }
 
     @Test
+    fun stop_worksWhileWaitingToRetry_afterAnErrorMidPhrase() {
+        val recognizer = latest()
+        partial("lapte")
+        error(SpeechRecognizer.ERROR_NETWORK)
+        assertEquals(listOf(SpeechState.Final("lapte")), finals)
+        assertEquals("Final would disable the button", SpeechState.Listening, state)
+
+        finish()
+        waitSeconds(10)
+
+        assertEquals(SpeechState.Idle, state)
+        assertSame(recognizer, latest())
+    }
+
+    @Test
     fun fatalErrorMidPhrase_keepsWhatWasHeard_andSaysWhatWentWrong() {
         partial("lapte")
 
