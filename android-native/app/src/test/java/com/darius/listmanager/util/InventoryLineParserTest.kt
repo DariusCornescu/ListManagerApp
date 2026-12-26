@@ -351,6 +351,43 @@ class InventoryLineParserTest {
     }
 
     @Test
+    fun sizeSaidAfterTheQuantity_joinsTheName() {
+        assertLines("suc 6 sticle de 500 ml 4 lei", line("suc 500 ml", 6.0, 400))
+        assertLines("suc șase sticle de 500 ml 4 lei", line("suc 500 ml", 6.0, 400))
+        assertLines("cola 6 500 ml 4 lei", line("cola 500 ml", 6.0, 400))
+        assertLines("apă 6 sticle de 2 litri 3 lei", line("apă 2 litri", 6.0, 300))
+        assertLines("apă 6 sticle de 2 litri 3", line("apă 2 litri", 6.0, 300))
+        assertLines("apă 6 sticle de 2 litri", line("apă 2 litri", 6.0, null))
+        assertLines(
+            "suc 6 sticle de 500 ml 4 lei și pâine 2",
+            line("suc 500 ml", 6.0, 400), line("pâine", 2.0, null),
+        )
+        // The first number may be part of the name here, so nothing moves.
+        assertLines("cablu 3 2,5 mm 10 4 lei", line("cablu 3 2,5 mm", 10.0, 400))
+    }
+
+    @Test
+    fun aCount_isNeverThePrice() {
+        assertLines("cola 2 litri 6 sticle", line("cola 2 litri", 6.0, null))
+        assertLines("făină 1 kg 10 bucăți", line("făină 1 kg", 10.0, null))
+        assertLines("bere 2 baxuri 6 sticle", line("bere", 2.0, null))
+        assertLines("roșii 2 kg 5 bucata", line("roșii", 2.0, 500))
+    }
+
+    @Test
+    fun spokenDecimalSize_staysInTheName() {
+        assertLines("ulei 1 virgulă 5 litri 3 10 lei", line("ulei 1,5 litri", 3.0, 1000))
+        assertLines("brânză 1 virgulă 5 kg 30 lei", line("brânză", 1.5, 3000))
+    }
+
+    @Test
+    fun unitBeforeAnd_orAfterThePrice_startsNoLine() {
+        assertLines("lapte 3 cutii și pâine 2", line("lapte", 3.0, null), line("pâine", 2.0, null))
+        assertLines("roșii 2 kg 5 lei kg", line("roșii", 2.0, 500))
+        assertLines("roșii 2 kg 5 lei kg pâine 3", line("roșii", 2.0, 500), line("pâine", 3.0, null))
+    }
+
+    @Test
     fun andInsideAPrice_isTheSamePrice() {
         assertLines("lapte 2 4 lei și 50 de bani", line("lapte", 2.0, 450))
         assertLines("lapte 2 4 lei și 50", line("lapte", 2.0, 450))

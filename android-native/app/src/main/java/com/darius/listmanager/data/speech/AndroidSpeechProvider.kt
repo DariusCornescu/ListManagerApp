@@ -173,6 +173,8 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
                         "Recunoașterea vocală nu răspunde. Verifică internetul și apasă din nou microfonul."
                     )
                 } else {
+                    // Words kept from a failed phrase leave the state at Final, which disables Stop.
+                    if (_speechState.value is SpeechState.Final) _speechState.value = SpeechState.Listening
                     mainHandler.postDelayed({
                         if (sessionGate.isCurrent(generation)) beginRecognition(generation)
                     }, delayMillis)
