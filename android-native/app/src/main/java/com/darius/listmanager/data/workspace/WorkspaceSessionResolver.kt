@@ -72,13 +72,20 @@ class WorkspaceSessionResolver(
                     if (dto.id in pendingCompletionIds) {
                         return ResolveResult.Offline
                     }
+                    // Filed under the workspace it belongs to, not the one that was asked
+                    // about: older servers answer Personal with a team's list. Earlier
+                    // versions stored that list as personal, and this moves it back.
                     database.sessionDao().activateServerSession(
                         serverId = dto.id,
                         name = dto.name,
                         accountUserId = accountUserId,
-                        teamId = teamId,
+                        teamId = dto.team_id,
                         clientUuid = dto.client_uuid,
                     )
+                    if (dto.team_id != teamId) {
+                        Log.w(TAG, "resolve: the server returned another workspace's list")
+                        return ResolveResult.Offline
+                    }
                     pullItems(dto.id)
                     ResolveResult.Resolved(dto.id)
                 }
