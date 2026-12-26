@@ -331,6 +331,8 @@ class SyncService(
                 requestedClientUuid = data.clientUuid,
                 createOperationId = operation.id,
             )
+            // The open list moved to another id. Sending its products can take a while.
+            com.darius.listmanager.data.workspace.SessionEvents.requestRefresh()
             SyncResult.Success(resourceId = dto.id)
         } else if (response.isSuccessful) {
             SyncResult.Error("Empty acknowledgement", retryable = true)

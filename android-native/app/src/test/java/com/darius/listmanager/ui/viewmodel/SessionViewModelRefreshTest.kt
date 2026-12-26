@@ -33,6 +33,7 @@ class SessionViewModelRefreshTest {
     private lateinit var viewModel: SessionViewModel
 
     private var serverCalls = 0
+    private var asked = false
     private val secondAnswer = CompletableDeferred<Unit>()
     private val state get() = viewModel.uiState.value
 
@@ -116,6 +117,59 @@ class SessionViewModelRefreshTest {
 
         assertEquals(null, state.generatedPdfs)
         inDatabase { assertTrue(database.sessionDao().getById(sessionId)!!.isActive) }
+    }
+
+    /** The screen opened again, with a server that answers only when [answer] is done. */
+    private fun reopen(answer: suspend () -> ResolveResult) {
+        viewModel.viewModelScope.cancel()
+        viewModel = SessionViewModel(RuntimeEnvironment.getApplication()) { asked = true; answer() }
+        waitUntil("the request") { asked }
+    }
+
+    @Test
+    fun theSavedListShowsBeforeTheServerAnswers_thenItsAnswerReplacesIt() {
+        val teammates = CompletableDeferred<Unit>()
+        reopen {
+            teammates.await()
+            database.sessionDao().activateServerSession(77, "Lista nouă", 0, null)
+            database.sessionItemDao().insert(SessionItemEntity(900, 77, 7, 9))
+            ResolveResult.Resolved(77)
+        }
+        waitUntil("the saved list") { state.items.map { it.quantity } == listOf(2) }
+        assertFalse(state.isLoading)
+
+        viewModel.changeQuantity(state.items.single(), by = 1)
+        waitUntil("the edit") { state.items.single().quantity == 3 }
+
+        teammates.complete(Unit)
+        waitUntil("the server's list") { state.items.map { it.sessionId to it.quantity } == listOf(77L to 9) }
+    }
+
+    @Test
+    fun theSavedListShowsWhileAnEditIsBeingSent() {
+        // Stands for the replay, which holds the lock for as long as a request takes.
+        assertTrue(SessionWriteCoordinator.mutex.tryLock())
+        try {
+            reopen { ResolveResult.Offline }
+            waitUntil("the saved list") { state.items.map { it.quantity } == listOf(2) }
+        } finally {
+            SessionWriteCoordinator.mutex.unlock()
+        }
+    }
+
+    @Test
+    fun anEmptySavedListKeepsLoadingUntilTheServerAnswers() {
+        val sessionId = state.items.single().sessionId
+        inDatabase { database.sessionItemDao().deleteAllInSession(sessionId) }
+        val answer = CompletableDeferred<Unit>()
+        reopen { answer.await(); ResolveResult.Offline }
+        repeat(20) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
+        assertTrue(state.isLoading)
+
+        // Nothing came from the server, so the list really is empty.
+        answer.complete(Unit)
+        waitUntil("the empty list") { !state.isLoading }
+        assertTrue(state.items.isEmpty())
     }
 
     @Test

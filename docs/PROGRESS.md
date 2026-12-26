@@ -22,6 +22,11 @@ nothing.
   right row. An edit that waits through a sign-out stays with the account that made it.
 - The same branch: if the list changes between the check and the PDFs so that nothing is left to
   print, it stays open and the app asks for a new check. It used to be closed.
+- `feat/saved-list-first`: opening the list shows the one saved on the phone at once, and the
+  server's answer replaces it. It used to wait for up to five requests. An empty saved list still
+  waits, because the server may have products this phone never got. A list made offline no longer
+  looks empty while its products are being sent. After an expired login, someone else signing in
+  starts in Personal, so they never see the previous person's team list.
 
 **Checked**
 - The full Android unit suite, debug and release, and the preview build. Not run on a phone.

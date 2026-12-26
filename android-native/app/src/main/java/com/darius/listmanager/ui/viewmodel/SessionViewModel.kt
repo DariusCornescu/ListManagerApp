@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -133,20 +134,27 @@ class SessionViewModel internal constructor(
                 // previous account's cache under a temporary guest scope.
                 if (isLoggedIn && userId == null) return@collectLatest
                 try {
+                    // The list saved on this phone shows at once, and the server's
+                    // answer replaces it.
+                    val savedSessionId = openSessionId
+                        ?: sessionRepository.getActiveSession(workspace.teamIdOrNull)?.id
+                    currentSessionId = savedSessionId
                     // Best effort: align with the server session for this
                     // workspace. Offline falls back to the local cache.
-                    val resolved = coroutineScope {
-                        val stillShown = openSessionId?.let { launch { showItems(it) } }
-                        resolveWorkspace(workspace).also { stillShown?.cancel() }
+                    val session = coroutineScope {
+                        val saved = savedSessionId?.let { launch { showSavedItems(it) } }
+                        val accessLost = resolveWorkspace(workspace) is
+                            WorkspaceSessionResolver.ResolveResult.AccessLost
+                        // Shown until here, because this waits for an edit that is being sent.
+                        val current = if (accessLost) null
+                            else sessionRepository.getOrCreateActiveSession(workspace.teamIdOrNull)
+                        saved?.cancel()
+                        current
                     }
-                    when (resolved) {
-                        is WorkspaceSessionResolver.ResolveResult.AccessLost -> {
-                            workspaceManager.fallbackToPersonal()
-                            return@collectLatest // flow re-emits with Personal
-                        }
-                        else -> { /* Resolved or Offline — continue below */ }
+                    if (session == null) {
+                        workspaceManager.fallbackToPersonal()
+                        return@collectLatest // flow re-emits with Personal
                     }
-                    val session = sessionRepository.getOrCreateActiveSession(workspace.teamIdOrNull)
                     currentSessionId = session.id
                     showItems(session.id)
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -159,9 +167,18 @@ class SessionViewModel internal constructor(
     }
 
     private suspend fun showItems(sessionId: Long) {
-        sessionRepository.getSessionItemsFlow(sessionId).collect { items ->
-            _uiState.value = _uiState.value.copy(items = items, isLoading = false, error = null)
-        }
+        sessionRepository.getSessionItemsFlow(sessionId).collect(::show)
+    }
+
+    /** An empty saved list keeps loading: the server may have products this phone never got. */
+    private suspend fun showSavedItems(sessionId: Long) {
+        sessionRepository.getSessionItemsFlow(sessionId)
+            .dropWhile { it.isEmpty() && _uiState.value.isLoading }
+            .collect(::show)
+    }
+
+    private fun show(items: List<SessionItemWithProduct>) {
+        _uiState.value = _uiState.value.copy(items = items, isLoading = false, error = null)
     }
 
     /** Lowering stops at 1. Removing is a separate button, which can be undone. */

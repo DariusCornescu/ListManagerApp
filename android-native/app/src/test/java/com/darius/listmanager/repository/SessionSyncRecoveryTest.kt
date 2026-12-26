@@ -5,6 +5,7 @@ import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.local.entity.*
 import com.darius.listmanager.data.model.*
 import com.darius.listmanager.data.repository.*
+import com.darius.listmanager.data.workspace.SessionEvents
 import com.darius.listmanager.data.workspace.SessionSnapshotStore
 import com.darius.listmanager.network.*
 import com.darius.listmanager.sync.SyncService
@@ -538,6 +539,26 @@ class SessionSyncRecoveryTest {
         assertEquals(2, db.sessionItemDao().getItems(db.sessionDao().getActiveSession(1, null)!!.id).size)
         assertEquals(3, db.pendingOperationDao().getUnfinishedForUser(1).size)
         assertTrue(db.pendingOperationDao().getUnfinishedForUser(2).isEmpty())
+    }
+
+    @Test fun theOpenListIsReloaded_beforeItsProductsAreSent() = runBlocking {
+        db.sessionDao().deleteById(10)
+        val local = repo(api()).getOrCreateActiveSession(null)
+        repo(api()).addOrIncrementItem(local.id, 7, 2)
+        val reloads = AtomicInteger()
+        var reloadsBeforeTheAdd = 0
+        val listening = launch(start = CoroutineStart.UNDISPATCHED, context = Dispatchers.Unconfined) {
+            SessionEvents.refreshRequests.collect { reloads.incrementAndGet() }
+        }
+        worker(api(
+            createSession = { Response.success(sessionDto(50, requireNotNull(it.client_uuid))) },
+            addWithSession = { id, r ->
+                reloadsBeforeTheAdd = reloads.get()
+                Response.success(dto(r.quantity).copy(session_id = id))
+            },
+        )).syncPendingOperations()
+        listening.cancel()
+        assertEquals(1, reloadsBeforeTheAdd)
     }
 
     @Test fun anEditStillWaitingAtSignOut_isKeptForItsAccount() = runBlocking {
