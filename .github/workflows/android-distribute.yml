@@ -92,6 +92,7 @@ jobs:
       - name: Android jars for Robolectric, with retries
         working-directory: .
         run: python3 .github/scripts/fetch_robolectric_jars.py
+
       - name: Test and build the signed release
         env:
           LISTMANAGER_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
