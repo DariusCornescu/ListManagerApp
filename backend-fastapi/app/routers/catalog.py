@@ -39,6 +39,23 @@ def _commit_delete(db: Session, conflict_detail: dict) -> None:
         raise HTTPException(status_code=409, detail=conflict_detail)
 
 
+def _commit_distributor(db: Session, name: str) -> None:
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=f"Distributor '{name}' already exists")
+
+
+def _commit_product(db: Session) -> None:
+    """Commit a new or edited product, answering 404 if its distributor does not exist."""
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=404, detail="Distributor not found")
+
+
 def _etag_matches(if_none_match: Optional[str], etag: str) -> bool:
     if not if_none_match:
         return False
@@ -105,7 +122,7 @@ async def create_distributor(
     # Create distributor
     db_distributor = models.Distributor(**distributor.model_dump())
     db.add(db_distributor)
-    db.commit()
+    _commit_distributor(db, distributor.distributor_name)
     db.refresh(db_distributor)
 
     # Notify all connected clients
@@ -139,7 +156,7 @@ async def update_distributor(
 
     # Update distributor
     distributor.distributor_name = distributor_update.distributor_name
-    db.commit()
+    _commit_distributor(db, distributor_update.distributor_name)
     db.refresh(distributor)
 
     # Notify all connected clients
@@ -247,7 +264,7 @@ async def create_product(
     # Create product
     db_product = models.Product(**product.model_dump())
     db.add(db_product)
-    db.commit()
+    _commit_product(db)
     db.refresh(db_product)
 
     # Notify all connected clients
@@ -290,7 +307,7 @@ async def update_product(
     if "price" in product_update.model_fields_set:
         product.price = product_update.price
 
-    db.commit()
+    _commit_product(db)
     db.refresh(product)
 
     # Notify all connected clients

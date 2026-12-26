@@ -6,13 +6,17 @@ from uuid import UUID
 
 # Match PostgreSQL INTEGER and Android's signed 32-bit quantity/version fields.
 SESSION_INT_MAX = 2**31 - 1
+# The column sizes in app/models.py. PostgreSQL refuses anything longer; SQLite does not.
+DISTRIBUTOR_NAME_MAX = 100
+PRODUCT_NAME_MAX = 200
+PRICE_MAX = Decimal("99999999.99")
 
 # ===== Distributor Schemas =====
 class DistributorBase(BaseModel):
     distributor_name: str
 
 class DistributorCreate(DistributorBase):
-    pass
+    distributor_name: str = Field(max_length=DISTRIBUTOR_NAME_MAX)
 
 class DistributorDTO(DistributorBase):
     id: int
@@ -28,7 +32,9 @@ class ProductBase(BaseModel):
     price: Optional[Decimal] = Field(default=None, ge=0)
 
 class ProductCreate(ProductBase):
-    pass
+    name: str = Field(max_length=PRODUCT_NAME_MAX)
+    distributor_id: int = Field(ge=1, le=SESSION_INT_MAX)
+    price: Optional[Decimal] = Field(default=None, ge=0, le=PRICE_MAX)
 
 class ProductDTO(ProductBase):
     id: int
@@ -57,6 +63,7 @@ class GlobalSessionBase(BaseModel):
     name: str
 
 class GlobalSessionCreate(GlobalSessionBase):
+    name: str = Field(max_length=100)
     # Optional: when set, creates a team-owned session (caller must be a member).
     team_id: Optional[int] = None
     client_uuid: Optional[str] = Field(default=None, max_length=36)
@@ -104,8 +111,8 @@ class GlobalSessionItemDTO(GlobalSessionItemBase):
 
 # ===== Auth Schemas =====
 class UserCreate(BaseModel):
-    username: str
-    email: EmailStr
+    username: str = Field(max_length=50)
+    email: EmailStr = Field(max_length=100)
     password: str
 
 class UserLogin(BaseModel):
@@ -113,7 +120,7 @@ class UserLogin(BaseModel):
     password: str
 
 class UserUpdate(BaseModel):
-    email: Optional[EmailStr] = None
+    email: Optional[EmailStr] = Field(default=None, max_length=100)
     password: Optional[str] = None
     # Profile: a missing field is left alone, a blank one clears the value.
     full_name: Optional[str] = Field(default=None, max_length=100)
