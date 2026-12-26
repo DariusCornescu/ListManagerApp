@@ -1,0 +1,8 @@
+# Android versions the unit tests run on, as Robolectric 4.14.1 downloads them.
+# Format: <version> <sha256>. When Robolectric or a test's sdk changes, update this list. A
+# version missing here still works: Robolectric downloads it during the tests, without retries.
+8.0.0_r4-robolectric-r1-i7 712196356bf61fbcb186f41135c33e6d3416be31543d7be120a33bc898cc1208
+10-robolectric-5803371-i7 700fb3bb88ff346969b955241b86d2f55d395488bf5df1e8eddfbd003980c78a
+11-robolectric-6757853-i7 7f4accae465a47e75e7591877b98e71fb982a908cffc4ba4b3ca0319cb6a0a10
+12-robolectric-7732740-i7 ee2dbe28bfe63ddce34a2d631c6168c131f78a4cb58caeb4d832988e936760cb
+15-robolectric-12650502-i7 33c2d7cc4186d4605269d5d411fa1818972c5b30a9f70bfbbd3d430b076af52f
