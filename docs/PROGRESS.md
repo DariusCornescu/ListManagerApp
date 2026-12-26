@@ -5,6 +5,40 @@ Newest entries on top.
 
 ---
 
+## 2026-12-26 - Dictation: Stop, units, silence and the screen
+
+One branch per pull request, each on top of the one before.
+
+**Changed**
+- `fix/inventory-units`: "lapte 2 litri 5 lei" is one inventory line, quantity 2 at 5 lei. Sizes
+  stay in the name ("suc 500 ml 10 4 lei", "lapte 1 litru 5 4 lei"), "4 lei și 50 de bani" is one
+  price, and an "și" between two lines belongs to neither. Words like "saci" count as a unit only
+  when no product name follows ("lapte 2 saci menajeri 3" is two lines). A size said after the
+  quantity joins the name ("apă 6 sticle de 2 litri 3 lei" is 6 of "apă 2 litri").
+- `fix/stop-keeps-the-phrase`: Stop waits up to 4 seconds for the text of the phrase being said,
+  then uses what was heard so far. Before, it threw the phrase away. A recognizer that fails
+  mid-phrase no longer loses it either. In Inventar the microphone button is Stop during speech
+  too; tapping it there used to start over.
+- `fix/inventory-rows-when-final`: inventory rows are saved when the phrase is final, not while its
+  words can still change. Until then they show above the total. Leaving the screen saves the rows
+  heard so far.
+- `fix/dictation-silence-and-screen`: with continuous dictation off, two silences in a row stop the
+  microphone and say so. The screen stays on while dictating, for up to 2 minutes without a word.
+
+**Checked**
+- The full Android unit suite, debug and release, and the preview build.
+- Not checked: nothing in this round ran on a real phone. How long the recognizer waits before it
+  reports silence, and how fast it answers after Stop, depend on the phone.
+
+**Next**
+- Record about 100 real phrases in the shop, then decide on the speech model.
+- #75 waits for its test on a phone.
+
+**Open questions**
+- Who may be recorded, and may the audio be sent to an outside service for the comparison?
+
+---
+
 ## 2026-12-26 - Matching: ask instead of adding the wrong product
 
 One branch per pull request, each on top of the one before.

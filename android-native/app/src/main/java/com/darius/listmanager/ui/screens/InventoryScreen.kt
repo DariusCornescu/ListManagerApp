@@ -39,6 +39,7 @@ import com.darius.listmanager.ui.components.AppPrimaryButton
 import com.darius.listmanager.ui.components.AppSecondaryButton
 import com.darius.listmanager.ui.components.AppTopBar
 import com.darius.listmanager.ui.components.ConfirmSheet
+import com.darius.listmanager.ui.components.KeepScreenOnWhileDictating
 import com.darius.listmanager.ui.components.SaveStateChip
 import com.darius.listmanager.ui.components.SheetBody
 import com.darius.listmanager.ui.components.pressScale
@@ -81,6 +82,8 @@ fun InventoryScreen(
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
+
+    KeepScreenOnWhileDictating(uiState.speechState)
 
     // The microphone never outlives the screen: background, navigation away, rotation.
     LifecycleStartEffect(viewModel) {

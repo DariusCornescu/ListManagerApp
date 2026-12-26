@@ -31,7 +31,10 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
     private val sessionGate = RecognitionSessionGate()
     @Volatile
     private var endOfSpeechAt: Long? = null
+    override var stopsAfterSilence = false
+
     private var retryCount = 0
+    private var silences = 0
     private var generation = 0L
     /** The latest partial text of the phrase being said. */
     private var heard = ""
@@ -60,6 +63,7 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
         mainHandler.removeCallbacksAndMessages(null)
         generation = sessionGate.start()
         retryCount = 0
+        silences = 0
         beginRecognition(generation)
     }
 
@@ -148,6 +152,12 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
         errorMessage: String? = null,
     ) {
         if (!sessionGate.isCurrent(generation)) return
+        // A busy recognizer says nothing about whether someone is speaking, so it leaves the count.
+        if (ListeningLoopPolicy.isSilence(event)) silences++
+        if (stopsAfterSilence && silences >= ListeningLoopPolicy.MAX_SILENCES) {
+            closeAfterStop(generation, "Nu am auzit nimic. Apasă microfonul și încearcă din nou.")
+            return
+        }
         when (ListeningLoopPolicy.decide(event, wantListening = true)) {
             LoopAction.RESTART -> {
                 // A result or silence shows that the recognizer works.
@@ -223,6 +233,7 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
                     if (!sessionGate.isCurrent(generation)) return
                     recognizing = false
                     val unfinished = takeHeard()
+                    if (unfinished.isNotBlank()) silences = 0
                     when {
                         // Silence after Stop only means that nothing more was said.
                         finishing -> endPhrase(
@@ -254,9 +265,12 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
                     }
                     if (text.isNotBlank()) {
                         val alternatives = matches?.drop(1)?.filter { it.isNotBlank() } ?: emptyList()
+                        silences = 0
                         _speechState.value = SpeechState.Final(text, alternatives)
                     }
-                    if (finishing) closeAfterStop(generation) else applyPolicy(generation, RecognizerEvent.RESULTS)
+                    // Some recognizers answer silence with an empty result.
+                    val event = if (text.isBlank()) RecognizerEvent.NO_MATCH else RecognizerEvent.RESULTS
+                    if (finishing) closeAfterStop(generation) else applyPolicy(generation, event)
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {

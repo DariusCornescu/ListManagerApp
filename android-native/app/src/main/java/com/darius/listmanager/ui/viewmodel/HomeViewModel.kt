@@ -126,6 +126,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             settings.continuousDictation.collect { continuous ->
+                speechRepository.stopsAfterSilence = !continuous
                 _uiState.value = _uiState.value.copy(continuousDictation = continuous)
             }
         }
