@@ -192,7 +192,7 @@ class WebSocketService private constructor() {
                                 productId = data.getLong("product_id"),
                                 productName = data.getString("product_name"),
                                 distributorId = data.getLong("distributor_id"),
-                                aliases = data.optString("aliases")
+                                aliases = data.textOrNull("aliases")
                             )
                         }
                         
@@ -202,7 +202,7 @@ class WebSocketService private constructor() {
                                 productId = data.getLong("product_id"),
                                 productName = data.getString("product_name"),
                                 distributorId = data.getLong("distributor_id"),
-                                aliases = data.optString("aliases")
+                                aliases = data.textOrNull("aliases")
                             )
                         }
                         
@@ -329,3 +329,6 @@ class WebSocketService private constructor() {
         })
     }
 }
+
+/** [JSONObject.optString] turns a JSON null into the word "null", which then became an alias. */
+internal fun JSONObject.textOrNull(key: String): String? = if (isNull(key)) null else optString(key)

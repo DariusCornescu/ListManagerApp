@@ -348,4 +348,97 @@ class PhraseSegmenterTest {
         assertEquals(listOf(25, 200), segments.map(SpokenQuantity::from))
         assertEquals(listOf("cutii", "oua"), segments.map(SpokenQuantity::productText))
     }
+
+    @Test
+    fun joiningWordsLeadToTheNextProduct() {
+        val scores = mapOf("pâine" to 1.3, "și lapte" to 0.75, "lapte" to 1.3)
+
+        assertEquals(
+            listOf("pâine", "lapte"),
+            PhraseSegmenter.segment("pâine și lapte", threshold = 0.62) { scores[it] ?: 0.0 },
+        )
+    }
+
+    @Test
+    fun aJoiningWordInsideANameStays() {
+        val scores = mapOf("sare" to 0.7, "sare și piper" to 1.4, "piper" to 0.7, "plus detergent" to 1.2, "detergent" to 0.8)
+
+        assertEquals(
+            listOf("sare și piper", "plus detergent"),
+            PhraseSegmenter.segment("sare și piper și plus detergent", threshold = 0.62) { scores[it] ?: 0.0 },
+        )
+    }
+
+    @Test
+    fun aCountBeforeASeparatorBelongsToTheProductBeforeIt() {
+        val scores = mapOf("pâine" to 1.3, "lapte" to 1.3)
+        fun cut(text: String) = PhraseSegmenter.segment(text, threshold = 0.62) { scores[it] ?: 0.0 }
+
+        assertEquals(listOf("2 pâine", "3 lapte"), cut("pâine 2 și lapte 3"))
+        assertEquals(listOf("doi pâine", "lapte"), cut("pâine doi, lapte"))
+        assertEquals(listOf("pâine", "2 lapte"), cut("pâine 2 lapte"))
+        assertEquals(listOf("2 pâine", "3"), cut("2 pâine 3"))
+    }
+
+    @Test
+    fun anAmountIsNeverAProduct() {
+        // "3l" is close to every name with a "2L" in it.
+        val scores = mapOf("apă" to 1.3, "3l" to 0.9, "5 kg" to 0.9)
+        fun cut(text: String) = PhraseSegmenter.parts(text, threshold = 0.62) { scores[it] ?: 0.0 }
+
+        assertEquals(
+            listOf(PhraseSegmenter.Part("apă", matched = true, continues = false), PhraseSegmenter.Part("3l", matched = false, continues = true)),
+            cut("apă 3l"),
+        )
+        assertEquals(PhraseSegmenter.Part("5 kg", matched = false, continues = true), cut("apă 5 kg").last())
+    }
+
+    @Test
+    fun wordsOfOneProductAreNotCutAtAnAlias() {
+        val scores = mapOf("șurub" to 1.36, "șurub metric cap" to 0.7, "metric cap" to 0.8)
+
+        assertEquals(
+            listOf("șurub metric cap"),
+            PhraseSegmenter.segment(
+                "șurub metric cap",
+                threshold = 0.62,
+                isOneProduct = { it == "șurub metric cap" },
+            ) { scores[it] ?: 0.0 },
+        )
+    }
+
+    @Test
+    fun aPackageAfterACountDoesNotHideIt() {
+        val scores = mapOf("pâine" to 1.3, "lapte" to 1.3)
+        fun cut(text: String) = PhraseSegmenter.segment(text, threshold = 0.62) { scores[it] ?: 0.0 }
+
+        assertEquals(listOf("2 pâine", "lapte"), cut("pâine 2 bucăți și lapte"))
+        assertEquals(listOf("pâine", "2 lapte"), cut("pâine 2 cutii lapte"))
+    }
+
+    @Test
+    fun wordsAfterDeDescribeWhatIsBeforeThem() {
+        val scores = mapOf("lapte" to 1.3, "migdale" to 1.3, "mere" to 1.3, "cuie" to 1.3, "pâine" to 1.3)
+        fun cut(text: String) = PhraseSegmenter.segment(text, threshold = 0.62) { scores[it] ?: 0.0 }
+
+        assertEquals(listOf("lapte de migdale", "pâine"), cut("lapte de migdale pâine"))
+        assertEquals(listOf("suc de mere"), cut("suc de mere"))
+        assertEquals(listOf("cuie de 5", "pâine"), cut("cuie de 5 și pâine"))
+        // After a count, "de" only joins it to the product.
+        assertEquals(listOf("20 mere"), cut("20 de mere"))
+    }
+
+    @Test
+    fun oneProductDoesNotTakeTheCountOfTheNext() {
+        val scores = mapOf("iaurt natural" to 1.1, "pâine" to 1.3)
+
+        assertEquals(
+            listOf("iaurt natural", "2 pâine"),
+            PhraseSegmenter.segment(
+                "iaurt natural 2 pâine",
+                threshold = 0.62,
+                isOneProduct = { it == "iaurt natural 2" },
+            ) { scores[it] ?: 0.0 },
+        )
+    }
 }

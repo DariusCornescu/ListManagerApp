@@ -23,11 +23,20 @@ class PreparedText internal constructor(internal val text: String) {
         TextNorm.extractNumbers(text).map { it.replace(".", "") }
     }
     internal val sizes: Set<String> = if (hasDigits) TextNorm.sizes(text) else emptySet()
+
+    /** Sizes and numbers with their decimals, for telling 2.5 from 25. */
+    internal val exactSizes: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { TextNorm.exactSizes(text) }
+    internal val exactNumbers: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { TextNorm.exactNumbers(text) }
+    internal val plainNumbers: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { TextNorm.plainNumbers(text) }
+    internal val measures: Set<TextNorm.Measure> by lazy(LazyThreadSafetyMode.PUBLICATION) { TextNorm.measures(text) }
 }
 
 class PreparedProduct internal constructor(val product: ProductEntity) {
     internal val name = PreparedText(TextNorm.normalize(product.name))
-    internal val aliases: List<PreparedText> = product.aliases?.split(",")
+    internal val aliases: List<PreparedText> = product.aliases
+        // Live updates used to store a missing alias as the word "null".
+        ?.takeUnless { it == "null" }
+        ?.split(ALIAS_SEPARATOR)
         ?.map { PreparedText(TextNorm.normalize(it)) }
         ?: emptyList()
 
@@ -36,6 +45,43 @@ class PreparedProduct internal constructor(val product: ProductEntity) {
             .map(::canonicalWord)
             .filter { it.isNotEmpty() }
             .distinct()
+    }
+
+    /** Whether [spoken] is this product's whole name or one of its aliases. */
+    internal fun isCalled(spoken: PreparedText): Boolean =
+        name.text == spoken.text || aliases.any { it.text == spoken.text }
+
+    /**
+     * Whether every number said is in the name or an alias, decimals included: "2.5" is not
+     * "25", and "4x400" is not "4x40". A size may leave out parts at either end of a longer one.
+     * A unit must agree when both have one: "5l" is not "5kg", "0.5l" is "500ml".
+     */
+    internal fun hasNumbersOf(spoken: PreparedText): Boolean {
+        if (!spoken.hasDigits) return true
+        val own = listOf(name) + aliases
+        return spoken.exactSizes.all { size -> own.any { size in it.exactSizes } } &&
+            spoken.plainNumbers.all { number -> own.any { number in it.exactNumbers } } &&
+            spoken.measures.all { said ->
+                own.any { text -> said.number in text.plainNumbers || text.measures.any { it.amount == said.amount } }
+            }
+    }
+
+    /** [hasWord], or an abbreviation of one of the words, or the other way around. */
+    internal fun hasWordForm(word: String): Boolean =
+        hasWord(word) || words.any { own ->
+            minOf(own.length, word.length) >= 4 && (own.startsWith(word) || word.startsWith(own))
+        }
+
+    /** Whether the name opens with [word], in this or another ending. */
+    internal fun startsWithWord(word: String): Boolean =
+        TextNorm.wordStem(canonicalWord(name.text.substringBefore(' '))) == TextNorm.wordStem(word)
+
+    /** Whether a spoken word is one of this product's words, in this or another ending. */
+    internal fun hasWord(word: String): Boolean {
+        val spoken = canonicalWord(word)
+        if (spoken.isEmpty()) return true
+        val stem = TextNorm.wordStem(spoken)
+        return words.any { it == spoken || TextNorm.wordStem(it) == stem }
     }
 
     /**
@@ -56,6 +102,9 @@ class PreparedProduct internal constructor(val product: ProductEntity) {
         }
     }
 }
+
+// The admin page writes aliases as "a|b", imports as "a,b". In "3,5x35" the comma is a decimal.
+private val ALIAS_SEPARATOR = Regex("\\||(?<!\\d),|,(?!\\d)")
 
 // Dictation writes every size as "AxB"; a name may write it "A/B".
 private val SIZE_SLASH = Regex("(?<=\\d)/(?=\\d)")
@@ -111,6 +160,14 @@ class PreparedCatalog(products: List<ProductEntity>) {
         }
         return found.stream().toArray()
     }
+
+    /** Whether some product has [word], in this or another ending. */
+    internal fun hasWord(word: String): Boolean =
+        word in byWordKey || "${TextNorm.wordStem(word)}*" in byWordKey
+
+    /** The products sharing a word key with [spoken], in catalog order. */
+    internal fun sharingWordsWith(spoken: PreparedText): Sequence<PreparedProduct> =
+        candidates(spoken).asSequence().map(products::get)
 
     private companion object {
         fun wordKeys(word: String): List<String> {
