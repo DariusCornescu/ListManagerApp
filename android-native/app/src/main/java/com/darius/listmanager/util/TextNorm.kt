@@ -12,6 +12,8 @@ object TextNorm {
     private val SPACED_DIMENSION = Regex("(\\d{1,3})\\s+(\\d{2,4})(?=\\s|$)")
     private val NUMBER = Regex("\\d+\\.?\\d*")
     private val DIMENSION = Regex("\\d+\\.?\\d*x\\d+\\.?\\d*(?:x\\d+\\.?\\d*)?")
+    // Also with spaces or a slash, which names use and dictation may return.
+    private val EXACT_SIZE = Regex("\\d+(?:\\.\\d+)?(?:\\s*[x/]\\s*\\d+(?:\\.\\d+)?)+")
     private val DECIMAL_COMMA = Regex("(?<=\\d),(?=\\d)")
 
     fun normalize(text: String): String {
@@ -82,6 +84,27 @@ object TextNorm {
                 listOfNotNull(parts.joinToString("x"), parts.take(2).joinToString("x").takeIf { parts.size > 2 })
             }
             .toSet()
+
+    /**
+     * The sizes in a normalized text with their decimals, every number written one way:
+     * "3,50 X 35" and "3.5/35" both give "3.5x35". A size with three parts also gives each
+     * two neighbouring parts.
+     */
+    internal fun exactSizes(normalized: String): Set<String> =
+        EXACT_SIZE.findAll(normalized.replace(DECIMAL_COMMA, "."))
+            .flatMap { match ->
+                val parts = NUMBER.findAll(match.value).map { canonicalNumber(it.value) }.toList()
+                parts.windowed(2) { it.joinToString("x") } + parts.joinToString("x")
+            }
+            .toSet()
+
+    /** Every number in a normalized text, those of its sizes included, written one way. */
+    internal fun exactNumbers(normalized: String): Set<String> =
+        NUMBER.findAll(normalized.replace(DECIMAL_COMMA, ".")).map { canonicalNumber(it.value) }.toSet()
+
+    /** "3.50" and "3.5" are the same number, "35" is not. */
+    private fun canonicalNumber(number: String): String =
+        number.trimEnd('.').toBigDecimal().stripTrailingZeros().toPlainString()
 
     fun tokenize(text: String): List<String> {
         return normalize(text)

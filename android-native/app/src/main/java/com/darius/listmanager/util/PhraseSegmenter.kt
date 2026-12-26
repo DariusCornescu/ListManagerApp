@@ -49,6 +49,22 @@ object PhraseSegmenter {
     private fun isPlainWord(token: String): Boolean = token.length >= 3 && token.all { it.isLetter() }
 
     /**
+     * One part of an utterance. [matched] is false for words no product was found for, and
+     * [continues] tells that nothing separated it from the part before: no "și", no comma,
+     * no count.
+     */
+    internal data class Part(val text: String, val matched: Boolean, val continues: Boolean)
+
+    /** The texts of [parts]. */
+    fun segment(
+        text: String,
+        threshold: Double,
+        maxWindow: Int = 4,
+        strays: (window: String, word: String, rest: String) -> Boolean = { _, _, _ -> false },
+        scoreOf: (String) -> Double
+    ): List<String> = parts(text, threshold, maxWindow, strays, scoreOf).map { it.text }
+
+    /**
      * Greedily segment [text]. At each position, evaluate windows of 1..[maxWindow]
      * words and pick the one with the highest [scoreOf] that clears [threshold];
      * on ties the longer window wins, so full product names ("pâine albă") beat
@@ -62,26 +78,33 @@ object PhraseSegmenter {
      * ("perie sârmă săpun vase" must not take "sârmă" into "săpun vase"), at the end when the
      * word starts a product of its own ("cui" in "roată 26x175 cui 3x35").
      */
-    fun segment(
+    internal fun parts(
         text: String,
         threshold: Double,
         maxWindow: Int = 4,
         strays: (window: String, word: String, rest: String) -> Boolean = { _, _, _ -> false },
         scoreOf: (String) -> Double
-    ): List<String> {
+    ): List<Part> {
         val tokens = tokenize(text)
         if (tokens.isEmpty()) return emptyList()
 
-        val segments = mutableListOf<String>()
+        val segments = mutableListOf<Part>()
         val leftover = mutableListOf<String>()
+        // Whether something separated the next part from the one before it.
+        var separated = true
+        fun add(text: String, matched: Boolean) {
+            segments.add(Part(text, matched, continues = !separated))
+            separated = false
+        }
         var quantityPrefix: String? = null
         var i = 0
         while (i < tokens.size) {
             if (quantityPrefix == null && SpokenQuantity.isQuantityToken(tokens[i])) {
                 if (leftover.isNotEmpty()) {
-                    segments.add(leftover.joinToString(" "))
+                    add(leftover.joinToString(" "), matched = false)
                     leftover.clear()
                 }
+                separated = true
                 // A count may be several words: "douazeci si cinci", "doua sute".
                 val used = SpokenQuantity.leadingTokenCount(tokens.subList(i, tokens.size)).coerceAtLeast(1)
                 quantityPrefix = tokens.subList(i, i + used).joinToString(" ")
@@ -122,7 +145,7 @@ object PhraseSegmenter {
                     bestLen--
                 }
                 if (leftover.isNotEmpty()) {
-                    segments.add(leftover.joinToString(" "))
+                    add(leftover.joinToString(" "), matched = false)
                     leftover.clear()
                 }
                 // A size right after a product describes that product ("cameră 26x1.75"),
@@ -132,14 +155,15 @@ object PhraseSegmenter {
                     if (scoreOf(withSize) >= threshold) bestLen++
                 }
                 val matched = tokens.subList(i, i + bestLen).joinToString(" ")
-                segments.add(listOfNotNull(quantityPrefix, matched).joinToString(" "))
+                add(listOfNotNull(quantityPrefix, matched).joinToString(" "), matched = true)
                 quantityPrefix = null
                 i += bestLen
             } else if (TextNorm.normalize(tokens[i]) in boundaryTokens) {
                 if (leftover.isNotEmpty()) {
-                    segments.add(leftover.joinToString(" "))
+                    add(leftover.joinToString(" "), matched = false)
                     leftover.clear()
                 }
+                separated = true
                 i++
             } else if (TextNorm.normalize(tokens[i]) in fillerTokens) {
                 i++
@@ -153,7 +177,7 @@ object PhraseSegmenter {
             }
         }
         quantityPrefix?.let { leftover.add(it) }
-        if (leftover.isNotEmpty()) segments.add(leftover.joinToString(" "))
+        if (leftover.isNotEmpty()) add(leftover.joinToString(" "), matched = false)
         return segments
     }
 }
