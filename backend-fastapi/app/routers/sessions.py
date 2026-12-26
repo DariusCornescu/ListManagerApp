@@ -32,11 +32,11 @@ def get_active_session(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user)
 ):
-    """Get the caller's most-recent active session.
+    """Get the active session of one workspace. 404 if it has none.
 
-    Returns the most recently created active session the caller owns (personal)
-    or that belongs to a team they are a member of. An optional team_id query
-    param disambiguates to a specific team's active session. 404 if none.
+    Without team_id this is the caller's personal list, never a team's: the Android app
+    asks that way for its Personal workspace and files the answer as personal, so edits
+    and completion there would reach the team's live list.
     """
     query = db.query(models.GlobalSession).filter(
         models.GlobalSession.is_active == True
@@ -47,12 +47,10 @@ def get_active_session(
         authz.require_team_member(team_id, current_user, db)
         query = query.filter(models.GlobalSession.team_id == team_id)
     else:
-        team_ids = authz.get_user_team_ids(current_user, db)
-        ownership = [models.GlobalSession.owner_user_id == current_user.id]
-        if team_ids:
-            ownership.append(models.GlobalSession.team_id.in_(team_ids))
-        from sqlalchemy import or_
-        query = query.filter(or_(*ownership))
+        query = query.filter(
+            models.GlobalSession.owner_user_id == current_user.id,
+            models.GlobalSession.team_id.is_(None),
+        )
 
     session = query.order_by(models.GlobalSession.created_at.desc()).first()
 
