@@ -31,6 +31,23 @@
       {"id": 9, "name": "Perie inox", "aliases": "perie inox"},
       {"id": 10, "name": "Rafalet microfibra profesional"},
       {"id": 11, "name": "Cuie de 5", "aliases": "cuie de 5"}
+    ],
+    "look-alikes": [
+      {"id": 1, "name": "Surub autoforant cap hexagonal"},
+      {"id": 2, "name": "Suruburi 4x40mm 100buc", "aliases": "surub"},
+      {"id": 3, "name": "Vopsea alba 5kg"},
+      {"id": 4, "name": "Lapte", "aliases": "lapte"},
+      {"id": 5, "name": "Migdale", "aliases": "migdale"},
+      {"id": 6, "name": "Suc natural de pere 1L"},
+      {"id": 7, "name": "Mere", "aliases": "mere"},
+      {"id": 8, "name": "Coca-Cola 2L", "aliases": "cola"},
+      {"id": 9, "name": "Iaurt natural", "aliases": "iaurt natural"},
+      {"id": 10, "name": "Iaurt natural 2% 400g"},
+      {"id": 11, "name": "Paine", "aliases": "paine"},
+      {"id": 12, "name": "Bec auto 7W"},
+      {"id": 13, "name": "Adeziv gresie 5kg", "aliases": "adeziv"},
+      {"id": 14, "name": "Oua", "aliases": "oua"},
+      {"id": 15, "name": "Sampon 500ml", "aliases": "sampon"}
     ]
   },
   "cases": [
@@ -69,7 +86,7 @@
     {"id": "decimal-alias", "catalog": "grocery", "say": "ulei 3,5", "expect": [{"product": 8}], "today": "right"},
     {"id": "garbled-everywhere", "catalog": "grocery", "say": "rafalet icrofibra rofesional", "expect": [{"product": 10}], "today": "lost"},
     {"id": "not-sold", "catalog": "grocery", "say": "șampon păr", "expect": [{}], "today": "right"},
-    {"id": "not-sold-shares-a-word", "catalog": "grocery", "say": "lapte de cocos", "expect": [{}], "today": "miscut"},
+    {"id": "not-sold-shares-a-word", "catalog": "grocery", "say": "lapte de cocos", "expect": [{}], "today": "right"},
     {"id": "measure-named", "catalog": "grocery", "say": "lapte zuzu 1.5l", "expect": [{"product": 3}], "today": "right"},
     {"id": "measure-missing", "catalog": "grocery", "say": "lapte zuzu 2l", "expect": [{}], "today": "right"},
     {"id": "inventory-exact", "catalog": "screws-one", "say": "surub 4x40 100", "mode": "inventory", "expect": [{"product": 1, "quantity": 100}], "today": "right"},
@@ -78,6 +95,20 @@
     {"id": "inventory-supplier-variants", "catalog": "screws", "say": "surub gips carton 5", "mode": "inventory", "expect": [{"product": 8, "ask": true}], "today": "right"},
     {"id": "inventory-number-in-name", "catalog": "grocery", "say": "cuie de 5", "mode": "inventory", "expect": [{"product": 11}], "today": "right"},
     {"id": "inventory-plain", "catalog": "grocery", "say": "zahar 5 4 lei", "mode": "inventory", "expect": [{"product": 5, "quantity": 5}], "today": "right"},
-    {"id": "inventory-decimal", "catalog": "grocery", "say": "ulei bunica 3,5l 2", "mode": "inventory", "expect": [{"product": 8, "quantity": 2}], "today": "right"}
+    {"id": "inventory-decimal", "catalog": "grocery", "say": "ulei bunica 3,5l 2", "mode": "inventory", "expect": [{"product": 8, "quantity": 2}], "today": "right"},
+    {"id": "alias-does-not-cut-a-name", "catalog": "look-alikes", "say": "șurub autoforant cap hexagonal", "expect": [{"product": 1}], "today": "right"},
+    {"id": "count-with-package-after", "catalog": "look-alikes", "say": "pâine 2 bucăți și lapte", "expect": [{"product": 11, "quantity": 2}, {"product": 4}], "today": "right"},
+    {"id": "count-with-package-last", "catalog": "look-alikes", "say": "ouă 10 bucăți", "expect": [{"product": 14, "quantity": 10}], "today": "right"},
+    {"id": "measure-apart-from-its-unit", "catalog": "look-alikes", "say": "adeziv 5 kg", "expect": [{"product": 13}], "today": "asked"},
+    {"id": "same-measure-in-another-unit", "catalog": "look-alikes", "say": "șampon 0,5 l", "expect": [{"product": 15}], "today": "asked"},
+    {"id": "another-unit", "catalog": "look-alikes", "say": "vopsea albă 5l", "expect": [{}], "today": "right"},
+    {"id": "code-is-not-an-amount", "catalog": "look-alikes", "say": "bec auto h7", "expect": [{}], "today": "right"},
+    {"id": "made-of-another-product", "catalog": "look-alikes", "say": "lapte de migdale", "expect": [{}], "today": "right"},
+    {"id": "made-of-another-product-first-unknown", "catalog": "look-alikes", "say": "suc de mere", "expect": [{}], "today": "right"},
+    {"id": "amount-first", "catalog": "look-alikes", "say": "500ml cola", "expect": [{}], "today": "right"},
+    {"id": "amount-first-right", "catalog": "look-alikes", "say": "2l cola", "expect": [{"product": 8}], "today": "asked"},
+    {"id": "count-for-the-next-product", "catalog": "look-alikes", "say": "iaurt natural 2 pâine", "expect": [{"product": 9}, {"product": 11, "quantity": 2}], "today": "right"},
+    {"id": "another-word-that-sounds-alike", "catalog": "look-alikes", "say": "suc natural de mere 1l", "expect": [{}], "today": "right"},
+    {"id": "size-after-de", "catalog": "look-alikes", "say": "cuie de 7", "expect": [{}], "today": "right"}
   ]
 }

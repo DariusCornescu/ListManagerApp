@@ -14,6 +14,18 @@ object TextNorm {
     private val DIMENSION = Regex("\\d+\\.?\\d*x\\d+\\.?\\d*(?:x\\d+\\.?\\d*)?")
     // Also with spaces or a slash, which names use and dictation may return.
     private val EXACT_SIZE = Regex("\\d+(?:\\.\\d+)?(?:\\s*[x/]\\s*\\d+(?:\\.\\d+)?)+")
+    private val UNITS = mapOf(
+        "ml" to ("ml" to 1), "cl" to ("ml" to 10), "l" to ("ml" to 1000),
+        "litru" to ("ml" to 1000), "litri" to ("ml" to 1000),
+        "g" to ("g" to 1), "gr" to ("g" to 1), "grame" to ("g" to 1),
+        "kg" to ("g" to 1000), "kilogram" to ("g" to 1000), "kilograme" to ("g" to 1000),
+        "mm" to ("mm" to 1), "cm" to ("mm" to 10), "m" to ("mm" to 1000),
+        "w" to ("w" to 1), "v" to ("v" to 1),
+    )
+    // Not after a letter: the "7" of "h7 m" is no length.
+    private val MEASURE = Regex(
+        "(?<![a-z\\d.])(\\d+(?:\\.\\d+)?)\\s*(${UNITS.keys.sortedByDescending { it.length }.joinToString("|")})(?![a-z\\d])",
+    )
     private val DECIMAL_COMMA = Regex("(?<=\\d),(?=\\d)")
 
     fun normalize(text: String): String {
@@ -103,6 +115,24 @@ object TextNorm {
     /** Every number in a normalized text, those of its sizes included, written one way. */
     internal fun exactNumbers(normalized: String): Set<String> =
         NUMBER.findAll(normalized).map { canonicalNumber(it.value) }.toSet()
+
+    /** An amount in the smallest unit of its kind, so "0.5l" is "500ml". */
+    internal data class Measure(val number: String, val amount: String)
+
+    /** Every number of a normalized text that has a unit: "5 kg" and "5kg" give 5000 grams. */
+    internal fun measures(normalized: String): Set<Measure> =
+        MEASURE.findAll(normalized).map { match ->
+            val (number, unit) = match.destructured
+            val (kind, factor) = UNITS.getValue(unit)
+            val amount = number.toBigDecimal().multiply(factor.toBigDecimal())
+            Measure(canonicalNumber(number), amount.stripTrailingZeros().toPlainString() + kind)
+        }.toSet()
+
+    /** The numbers of a normalized text that no unit follows. */
+    internal fun plainNumbers(normalized: String): Set<String> = exactNumbers(normalized.replace(MEASURE, " "))
+
+    /** "5 kg" as one word, "5kg". */
+    internal fun joinUnits(normalized: String): String = normalized.replace(MEASURE, "$1$2")
 
     /** "3.50" and "3.5" are the same number, "35" is not. */
     private fun canonicalNumber(number: String): String =

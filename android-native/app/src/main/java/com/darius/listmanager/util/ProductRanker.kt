@@ -27,6 +27,8 @@ class PreparedText internal constructor(internal val text: String) {
     /** Sizes and numbers with their decimals, for telling 2.5 from 25. */
     internal val exactSizes: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { TextNorm.exactSizes(text) }
     internal val exactNumbers: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { TextNorm.exactNumbers(text) }
+    internal val plainNumbers: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { TextNorm.plainNumbers(text) }
+    internal val measures: Set<TextNorm.Measure> by lazy(LazyThreadSafetyMode.PUBLICATION) { TextNorm.measures(text) }
 }
 
 class PreparedProduct internal constructor(val product: ProductEntity) {
@@ -52,13 +54,23 @@ class PreparedProduct internal constructor(val product: ProductEntity) {
     /**
      * Whether every number said is in the name or an alias, decimals included: "2.5" is not
      * "25", and "4x400" is not "4x40". A size may leave out parts at either end of a longer one.
+     * A unit must agree when both have one: "5l" is not "5kg", "0.5l" is "500ml".
      */
     internal fun hasNumbersOf(spoken: PreparedText): Boolean {
         if (!spoken.hasDigits) return true
         val own = listOf(name) + aliases
         return spoken.exactSizes.all { size -> own.any { size in it.exactSizes } } &&
-            spoken.exactNumbers.all { number -> own.any { number in it.exactNumbers } }
+            spoken.plainNumbers.all { number -> own.any { number in it.exactNumbers } } &&
+            spoken.measures.all { said ->
+                own.any { text -> said.number in text.plainNumbers || text.measures.any { it.amount == said.amount } }
+            }
     }
+
+    /** [hasWord], or an abbreviation of one of the words, or the other way around. */
+    internal fun hasWordForm(word: String): Boolean =
+        hasWord(word) || words.any { own ->
+            minOf(own.length, word.length) >= 4 && (own.startsWith(word) || word.startsWith(own))
+        }
 
     /** Whether the name opens with [word], in this or another ending. */
     internal fun startsWithWord(word: String): Boolean =
@@ -148,6 +160,10 @@ class PreparedCatalog(products: List<ProductEntity>) {
         }
         return found.stream().toArray()
     }
+
+    /** Whether some product has [word], in this or another ending. */
+    internal fun hasWord(word: String): Boolean =
+        word in byWordKey || "${TextNorm.wordStem(word)}*" in byWordKey
 
     /** The products sharing a word key with [spoken], in catalog order. */
     internal fun sharingWordsWith(spoken: PreparedText): Sequence<PreparedProduct> =

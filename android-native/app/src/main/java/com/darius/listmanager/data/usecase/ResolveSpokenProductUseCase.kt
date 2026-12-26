@@ -12,6 +12,7 @@ import com.darius.listmanager.util.RankedProduct
 import com.darius.listmanager.util.ScoringWeights
 import com.darius.listmanager.util.SensitiveLog
 import com.darius.listmanager.util.SpokenQuantity
+import com.darius.listmanager.util.TextNorm
 import com.darius.listmanager.data.embedding.EmbeddingModel
 import com.darius.listmanager.data.repository.ProductEmbeddingRepository
 import com.darius.listmanager.util.EmbeddingSearch
@@ -240,6 +241,15 @@ class ResolveSpokenProductUseCase(
                 at += 2
                 continue
             }
+            val next = parts.getOrNull(at + 1)?.takeIf { !part.matched && it.matched && it.continues }
+            if (next != null && isAmount(part.text)) {
+                // "500ml cola": names have the amount last.
+                val together = "${next.text} ${part.text}"
+                val asOne = execute(together, alternatives.takeIf { parts.size == 2 }.orEmpty())
+                resolved += together to if (asOne is ResolveResult.Unknown) askAbout(next.text) else asOne
+                at += 2
+                continue
+            }
             val result = execute(part.text)
             val strangeStart = result is ResolveResult.AutoAdd && part.continues && !parts[at - 1].matched &&
                 !AutoAddPolicy.startsLike(SpokenQuantity.productText(part.text), result.product)
@@ -260,14 +270,16 @@ class ResolveSpokenProductUseCase(
         together: ResolveResult,
     ): ResolveResult? {
         val offered = (together as? ResolveResult.Suggestions)?.products.orEmpty()
-        val onlyAmounts = after.text.split(' ').all { word -> word.any(Char::isDigit) }
         return when {
             together is ResolveResult.AutoAdd -> together
             offered.any { AutoAddPolicy.hasEveryWord(after.text, it.product) } -> together
-            onlyAmounts -> if (offered.isEmpty()) askAbout(part.text) else together
+            isAmount(after.text) -> if (offered.isEmpty()) askAbout(part.text) else together
             else -> null
         }
     }
+
+    private fun isAmount(text: String): Boolean =
+        TextNorm.joinUnits(TextNorm.normalize(text)).split(' ').all { word -> word.firstOrNull()?.isDigit() == true }
 
     /** [execute] for a phrase that must not be added without asking. */
     private suspend fun askAbout(segment: String): ResolveResult =

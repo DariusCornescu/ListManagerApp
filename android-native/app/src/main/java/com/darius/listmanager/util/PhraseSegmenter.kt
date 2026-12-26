@@ -24,6 +24,9 @@ object PhraseSegmenter {
         "kilogram", "kilograme", "kg", "litru", "litri",
     )
 
+    // Counted packages: "ouă 10 bucăți" is ten.
+    private val countedTokens = setOf("bucata", "bucati", "buc", "cutie", "cutii", "bax", "baxuri", "sticla", "sticle")
+
     // "3,5" is a decimal, not two items.
     private val DECIMAL_COMMA = Regex("(?<=\\d),(?=\\d)")
     // "20 * 175", "4 x 40", "6 pe 100", "40 x 30 x 20": a size, written as one token so its
@@ -58,12 +61,15 @@ object PhraseSegmenter {
 
     private fun isAmount(token: String): Boolean = AMOUNT_TOKEN.matches(token) || isDimension(token)
 
+    /** [number] tokens of a count, out of [used] with its unit. A [measure] is not a count. */
+    private class CountAfter(val number: Int, val used: Int, val measure: Boolean)
+
     /**
-     * A count said after its product, as (tokens used, whether it is a measure): "2" in
-     * "pâine 2 și lapte 3", "5 kg" in "adeziv 5 kg". Null unless the phrase ends or something
+     * A count said after its product: "2" in "pâine 2 și lapte 3", "10 bucăți" in "ouă 10
+     * bucăți", or the measure "5 kg" in "adeziv 5 kg". Null unless the phrase ends or something
      * separates it there, because in "pâine 2 lapte" the count belongs to the milk.
      */
-    private fun countAfterProduct(tokens: List<String>, at: Int, product: Part?): Pair<Int, Boolean>? {
+    private fun countAfterProduct(tokens: List<String>, at: Int, product: Part?): CountAfter? {
         if (product == null || SpokenQuantity.hasExplicitPrefix(product.text)) return null
         val rest = tokens.subList(at, tokens.size)
         val used = if (rest.first().toIntOrNull()?.let { it > 0 } == true) {
@@ -73,8 +79,10 @@ object PhraseSegmenter {
         }
         fun endsAt(index: Int) = index >= rest.size || TextNorm.normalize(rest[index]) in boundaryTokens
         return when {
-            endsAt(used) -> used to false
-            TextNorm.normalize(rest[used]) in UNIT_TOKENS && endsAt(used + 1) -> used + 1 to true
+            endsAt(used) -> CountAfter(used, used, measure = false)
+            !endsAt(used + 1) -> null
+            TextNorm.normalize(rest[used]) in countedTokens -> CountAfter(used, used + 1, measure = false)
+            TextNorm.normalize(rest[used]) in UNIT_TOKENS -> CountAfter(used + 1, used + 1, measure = true)
             else -> null
         }
     }
@@ -136,8 +144,17 @@ object PhraseSegmenter {
         val leftover = mutableListOf<String>()
         // Whether something separated the next part from the one before it.
         var separated = true
+        // After "de", what comes next describes the part before it: "suc de mere".
+        var describes = false
         fun add(text: String, matched: Boolean) {
-            segments.add(Part(text, matched, continues = !separated))
+            val before = segments.lastOrNull()
+            if (describes && before != null) {
+                segments[segments.lastIndex] =
+                    before.copy(text = "${before.text} de $text", matched = before.matched || matched)
+            } else {
+                segments.add(Part(text, matched, continues = !separated))
+            }
+            describes = false
             separated = false
         }
         var quantityPrefix: String? = null
@@ -158,23 +175,37 @@ object PhraseSegmenter {
         }
 
         while (i < tokens.size) {
+            val afterAnotherPart = quantityPrefix == null && (leftover.isNotEmpty() || (segments.isNotEmpty() && !separated))
+            if (afterAnotherPart && i + 1 < tokens.size && TextNorm.normalize(tokens[i]) == "de" && !isJoiner(i + 1)) {
+                if (leftover.isNotEmpty()) {
+                    add(leftover.joinToString(" "), matched = false)
+                    leftover.clear()
+                }
+                describes = true
+                i++
+                if (SpokenQuantity.isQuantityToken(tokens[i])) {
+                    // "cuie de 5" says which nails, not how many.
+                    add(tokens[i], matched = false)
+                    i++
+                }
+                continue
+            }
             val countAfter = if (quantityPrefix == null && leftover.isEmpty()) {
                 countAfterProduct(tokens, i, segments.lastOrNull()?.takeIf { !separated && it.matched })
             } else {
                 null
             }
             if (countAfter != null) {
-                val (used, amount) = countAfter
-                val product = segments.last()
-                if (amount) {
-                    // "adeziv 5 kg": a measure, to be compared with the product's own.
-                    add(tokens.subList(i, i + used).joinToString(" "), matched = false)
+                val said = tokens.subList(i, i + countAfter.number).joinToString(" ")
+                if (countAfter.measure) {
+                    // To be compared with the product's own.
+                    add(said, matched = false)
                 } else {
-                    val count = tokens.subList(i, i + used).joinToString(" ")
-                    segments[segments.lastIndex] = product.copy(text = "$count ${product.text}")
+                    val product = segments.last()
+                    segments[segments.lastIndex] = product.copy(text = "$said ${product.text}")
                     separated = true
                 }
-                i += used
+                i += countAfter.used
                 continue
             }
             if (quantityPrefix == null && SpokenQuantity.isQuantityToken(tokens[i])) {
@@ -214,7 +245,9 @@ object PhraseSegmenter {
             }
             if (bestScore >= threshold) {
                 bestLen = (maxLen downTo bestLen + 1).firstOrNull { len ->
-                    (i until i + len).none(::isJoiner) && isOneProduct(tokens.subList(i, i + len).joinToString(" "))
+                    // A number at the end may count the next product: "iaurt natural 2 pâine".
+                    !SpokenQuantity.isQuantityToken(tokens[i + len - 1]) &&
+                        (i until i + len).none(::isJoiner) && isOneProduct(tokens.subList(i, i + len).joinToString(" "))
                 } ?: bestLen
             }
             fun window(from: Int, len: Int) = tokens.subList(from, from + len).joinToString(" ")

@@ -57,7 +57,10 @@ internal object AutoAddPolicy {
         }
         if (!product.hasNumbersOf(spoken.first())) return false
         val fitting = spoken.filter { said ->
-            product.hasNumbersOf(said) && meaningfulWords(said).all(product::mentions)
+            product.hasNumbersOf(said) && meaningfulWords(said).all { word ->
+                // "mere" may be a misheard "miere", but not when the catalog has "mere" too.
+                product.hasWordForm(word) || (product.mentions(word) && !catalog.hasWord(word))
+            }
         }
         return fitting.isNotEmpty() && fitting.none { said ->
             catalog.sharingWordsWith(said).any { it.product.id != match.id && fitsExactly(it, said) }
@@ -67,12 +70,12 @@ internal object AutoAddPolicy {
     /** Whether [match] has every word of [spokenText], misheard or not. Numbers are not checked. */
     fun hasEveryWord(spokenText: String, match: ProductEntity): Boolean {
         val product = PreparedProduct(match)
-        return meaningfulWords(PreparedText(spokenText)).all(product::mentions)
+        return meaningfulWords(heard(spokenText)).all(product::mentions)
     }
 
     /** Whether [spokenText] is several words and some product has every one of them. */
     fun isInOneProduct(spokenText: String, catalog: PreparedCatalog): Boolean {
-        val said = PreparedText(spokenText)
+        val said = heard(spokenText)
         return meaningfulWords(said).size >= 2 && catalog.sharingWordsWith(said).any { fitsExactly(it, said) }
     }
 
@@ -81,7 +84,7 @@ internal object AutoAddPolicy {
      * Long names score low against a few of their words, yet these are what was said.
      */
     fun withEveryWord(spokenText: String, catalog: PreparedCatalog): Set<Long> {
-        val said = PreparedText(spokenText)
+        val said = heard(spokenText)
         if (meaningfulWords(said).size < 2) return emptySet()
         return catalog.sharingWordsWith(said).filter { fitsExactly(it, said) }.map { it.product.id }.toSet()
     }
@@ -93,13 +96,18 @@ internal object AutoAddPolicy {
      */
     fun startsLike(spokenText: String, match: ProductEntity): Boolean {
         val product = PreparedProduct(match)
-        val said = PreparedText(spokenText)
+        val said = heard(spokenText)
         val first = meaningfulWords(said).firstOrNull() ?: return false
         return product.isCalled(said) || product.startsWithWord(first)
     }
 
+    private fun heard(spokenText: String) = PreparedText(TextNorm.normalize(spokenText))
+
+    /** The words a product must have. Amounts are compared as numbers, but "h7" is a word. */
     private fun meaningfulWords(said: PreparedText): List<String> =
-        said.text.split(' ').filter { word -> word !in JOINING_WORDS && word.none(Char::isDigit) }
+        TextNorm.joinUnits(said.text).split(' ').filter { word ->
+            word.isNotEmpty() && word !in JOINING_WORDS && !word.first().isDigit()
+        }
 
     /** A rival has the words themselves: a near miss of the recognizer does not make one. */
     private fun fitsExactly(product: PreparedProduct, said: PreparedText): Boolean =

@@ -406,4 +406,39 @@ class PhraseSegmenterTest {
             ) { scores[it] ?: 0.0 },
         )
     }
+
+    @Test
+    fun aPackageAfterACountDoesNotHideIt() {
+        val scores = mapOf("pâine" to 1.3, "lapte" to 1.3)
+        fun cut(text: String) = PhraseSegmenter.segment(text, threshold = 0.62) { scores[it] ?: 0.0 }
+
+        assertEquals(listOf("2 pâine", "lapte"), cut("pâine 2 bucăți și lapte"))
+        assertEquals(listOf("pâine", "2 lapte"), cut("pâine 2 cutii lapte"))
+    }
+
+    @Test
+    fun wordsAfterDeDescribeWhatIsBeforeThem() {
+        val scores = mapOf("lapte" to 1.3, "migdale" to 1.3, "mere" to 1.3, "cuie" to 1.3, "pâine" to 1.3)
+        fun cut(text: String) = PhraseSegmenter.segment(text, threshold = 0.62) { scores[it] ?: 0.0 }
+
+        assertEquals(listOf("lapte de migdale", "pâine"), cut("lapte de migdale pâine"))
+        assertEquals(listOf("suc de mere"), cut("suc de mere"))
+        assertEquals(listOf("cuie de 5", "pâine"), cut("cuie de 5 și pâine"))
+        // After a count, "de" only joins it to the product.
+        assertEquals(listOf("20 mere"), cut("20 de mere"))
+    }
+
+    @Test
+    fun oneProductDoesNotTakeTheCountOfTheNext() {
+        val scores = mapOf("iaurt natural" to 1.1, "pâine" to 1.3)
+
+        assertEquals(
+            listOf("iaurt natural", "2 pâine"),
+            PhraseSegmenter.segment(
+                "iaurt natural 2 pâine",
+                threshold = 0.62,
+                isOneProduct = { it == "iaurt natural 2" },
+            ) { scores[it] ?: 0.0 },
+        )
+    }
 }

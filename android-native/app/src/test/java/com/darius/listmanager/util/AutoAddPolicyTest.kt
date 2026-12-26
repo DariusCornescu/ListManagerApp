@@ -118,4 +118,33 @@ class AutoAddPolicyTest {
         assertFalse(AutoAddPolicy.startsLike("verde", tea))
         assertTrue(AutoAddPolicy.startsLike("verde", tea.copy(aliases = "verde")))
     }
+
+    @Test
+    fun rawWordsAreNormalizedBeforeComparing() {
+        val catalog = ProductRanker.prepare(listOf(product(1, "Surub autoforant cap hexagonal")))
+
+        assertTrue(AutoAddPolicy.isInOneProduct("Șurub autoforant", catalog))
+        assertEquals(setOf(1L), AutoAddPolicy.withEveryWord("Șurub cap hexagonal", catalog))
+        assertTrue(AutoAddPolicy.hasEveryWord("și șurub", product(1, "Surub")))
+    }
+
+    @Test
+    fun unitsMustAgreeWhenBothAreKnown() {
+        val paint = product(1, "Vopsea alba 5 kg")
+
+        assertTrue(sure(paint, said = listOf("vopsea albă 5kg")))
+        assertTrue(sure(paint, said = listOf("vopsea albă 5000 g")))
+        assertFalse(sure(paint, said = listOf("vopsea albă 5l")))
+        // A name without a unit says nothing against it.
+        assertTrue(sure(product(2, "Vopsea alba 5"), said = listOf("vopsea albă 5l")))
+        assertFalse(sure(product(3, "Bec auto 7W"), said = listOf("bec auto h7")))
+    }
+
+    @Test
+    fun aWordOfTheCatalogIsNotAMisheardOne() {
+        val pear = product(1, "Suc natural de pere 1L")
+
+        assertTrue(sure(pear, said = listOf("suc natural de mere 1l")))
+        assertFalse(sure(pear, product(2, "Mere"), said = listOf("suc natural de mere 1l")))
+    }
 }
