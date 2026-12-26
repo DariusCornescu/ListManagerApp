@@ -152,7 +152,8 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
         errorMessage: String? = null,
     ) {
         if (!sessionGate.isCurrent(generation)) return
-        silences = if (ListeningLoopPolicy.isSilence(event)) silences + 1 else 0
+        // A busy recognizer says nothing about whether someone is speaking, so it leaves the count.
+        if (ListeningLoopPolicy.isSilence(event)) silences++
         if (stopsAfterSilence && silences >= ListeningLoopPolicy.MAX_SILENCES) {
             closeAfterStop(generation, "Nu am auzit nimic. Apasă microfonul și încearcă din nou.")
             return
@@ -232,6 +233,7 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
                     if (!sessionGate.isCurrent(generation)) return
                     recognizing = false
                     val unfinished = takeHeard()
+                    if (unfinished.isNotBlank()) silences = 0
                     when {
                         // Silence after Stop only means that nothing more was said.
                         finishing -> endPhrase(
@@ -263,9 +265,12 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
                     }
                     if (text.isNotBlank()) {
                         val alternatives = matches?.drop(1)?.filter { it.isNotBlank() } ?: emptyList()
+                        silences = 0
                         _speechState.value = SpeechState.Final(text, alternatives)
                     }
-                    if (finishing) closeAfterStop(generation) else applyPolicy(generation, RecognizerEvent.RESULTS)
+                    // Some recognizers answer silence with an empty result.
+                    val event = if (text.isBlank()) RecognizerEvent.NO_MATCH else RecognizerEvent.RESULTS
+                    if (finishing) closeAfterStop(generation) else applyPolicy(generation, event)
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {

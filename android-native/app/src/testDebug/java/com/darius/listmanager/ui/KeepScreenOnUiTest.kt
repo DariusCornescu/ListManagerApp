@@ -24,11 +24,13 @@ class KeepScreenOnUiTest {
 
     private var speech by mutableStateOf<SpeechState>(SpeechState.Idle)
     private var shown by mutableStateOf(true)
+    private var otherShown by mutableStateOf(false)
     private lateinit var view: View
 
     private fun start() = rule.setContent {
         view = LocalView.current
         if (shown) KeepScreenOnWhileDictating(speech)
+        if (otherShown) KeepScreenOnWhileDictating(SpeechState.Idle)
     }
 
     private fun assertKeptOn(expected: Boolean) {
@@ -51,6 +53,17 @@ class KeepScreenOnUiTest {
         assertKeptOn(true)
         shown = false
         assertKeptOn(false)
+    }
+
+    @Test
+    fun aScreenThatLeaves_doesNotTurnItOffForTheNextOne() {
+        otherShown = true
+        start()
+        speech = SpeechState.Listening
+        assertKeptOn(true)
+
+        otherShown = false
+        assertKeptOn(true)
     }
 
     @Test

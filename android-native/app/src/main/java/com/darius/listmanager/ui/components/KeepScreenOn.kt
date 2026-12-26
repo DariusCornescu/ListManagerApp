@@ -37,7 +37,8 @@ internal fun KeepScreenOnWhileDictating(speechState: SpeechState) {
     }
     val view = LocalView.current
     DisposableEffect(view, keepOn) {
-        view.keepScreenOn = keepOn
-        onDispose { view.keepScreenOn = false }
+        // Screens share this view, so only the one that turned it on may turn it off.
+        if (keepOn) view.keepScreenOn = true
+        onDispose { if (keepOn) view.keepScreenOn = false }
     }
 }

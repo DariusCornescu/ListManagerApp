@@ -170,6 +170,28 @@ class AndroidSpeechProviderRetryTest {
     }
 
     @Test
+    fun emptyResults_countAsSilence() {
+        provider.stopsAfterSilence = true
+        repeat(ListeningLoopPolicy.MAX_SILENCES) {
+            shadowOf(latest()).triggerOnResults(Bundle())
+            idle()
+        }
+
+        assertTrue(provider.speechState.valueNow() is SpeechState.Error)
+    }
+
+    @Test
+    fun aBusyRecognizer_betweenSilences_doesNotKeepListeningForever() {
+        provider.stopsAfterSilence = true
+        fail(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        fail(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+        waitForRetry()
+        fail(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+
+        assertTrue(provider.speechState.valueNow() is SpeechState.Error)
+    }
+
+    @Test
     fun onlySilencesInARow_endListening() {
         provider.stopsAfterSilence = true
         fail(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
