@@ -4,8 +4,8 @@ A voice-driven, offline-first restocking app: you say in Romanian what is missin
 app matches each phrase to a catalog product on the phone, and the finished list becomes one
 order PDF per distributor.
 
-The repository holds a native Android app in Kotlin (the complete client), a FastAPI backend
-that syncs lists between phones, and a smaller Flutter client on the same API.
+The repository holds a native Android app in Kotlin and a FastAPI backend that syncs lists
+between phones.
 
 <table>
   <tr>
@@ -94,7 +94,6 @@ All matching happens on the phone; the server never ranks products.
 | Android app | Kotlin 2.1, Jetpack Compose with Material 3, Room, WorkManager, Retrofit and OkHttp, ONNX Runtime; min SDK 34 |
 | Backend | Python 3.11, FastAPI, SQLAlchemy 2, Alembic, Pydantic 2; PostgreSQL in production, SQLite in development |
 | Auth and real-time | JWT (PyJWT) with rotating refresh tokens, bcrypt, slowapi rate limiting, WebSocket |
-| Flutter client | Dart SDK ^3.9.2, `http`, `web_socket_channel`, `flutter_secure_storage` |
 | Hosting and delivery | Render (API, PostgreSQL, daily backup job to Cloudflare R2), Firebase App Distribution for Android builds, GitHub Actions |
 
 ## Repository layout
@@ -102,7 +101,6 @@ All matching happens on the phone; the server never ranks products.
 ```
 android-native/    Android app: Compose UI, Room, voice matching (util/), sync (sync/)
 backend-fastapi/   FastAPI app (app/), Alembic migrations (alembic/), tests (tests/), render.yaml
-flutter_ui/        Flutter client: sign-in, catalog, shared list, live updates
 ops/db-backup/     Docker job that dumps PostgreSQL to Cloudflare R2
 docs/              Design notes, audits, progress log; images and screenshots for this README
 pictures/          The original October 2025 phone screenshots
@@ -132,7 +130,7 @@ all described in [backend-fastapi/.env.example](backend-fastapi/.env.example):
 | `SECRET_KEY` | JWT signing secret. Required; the app does not start without it. |
 | `DATABASE_URL` | Database connection. Defaults to a local SQLite file. |
 | `ADMIN_PASSWORD` | Seeds the admin account. Without it no admin user is created. |
-| `CORS_ORIGINS` | Browser origins allowed, for the Flutter web build. |
+| `CORS_ORIGINS` | Browser origins allowed, for a web client on another address. |
 | `ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS`, `REFRESH_REUSE_GRACE_SECONDS` | Token settings, with defaults. |
 | `RATE_LIMIT_ENABLED` | Rate limiting on the auth endpoints, on by default. |
 | `SEED_DEV_USERS`, `TEST_USER_PASSWORD` | Optional test user for development. |
@@ -156,14 +154,6 @@ git; fetch them as described in
 [app/src/main/assets/README.md](android-native/app/src/main/assets/README.md), or the app runs
 with fuzzy matching only.
 
-### Flutter
-
-```powershell
-cd flutter_ui
-flutter pub get
-flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000
-```
-
 ## Tests
 
 | Part | Command | What runs |
@@ -171,7 +161,6 @@ flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000
 | Backend | `cd backend-fastapi; pytest -q` | API, auth, sync idempotency and convergence, migrations, WebSocket scoping |
 | Android, JVM | `cd android-native; .\gradlew testDebugUnitTest` | Unit tests, Robolectric Compose UI tests, the voice matching benchmark |
 | Android, device or emulator | `cd android-native; .\gradlew connectedPreviewAndroidTest` | Instrumented tests |
-| Flutter | `cd flutter_ui; flutter analyze; flutter test` | Analyzer, unit and widget tests |
 
 GitHub Actions runs all of these on pull requests ([.github/workflows/ci.yml](.github/workflows/ci.yml)),
 plus a job that runs the Android client against a live backend on PostgreSQL.
@@ -180,9 +169,7 @@ plus a job that runs the Android client against a live backend on PostgreSQL.
 
 - In use on a real phone; Android builds reach testers through Firebase App Distribution, and
   the backend deploys to Render from the `development` branch.
-- Android only for the full feature set. The Flutter client has no voice input, no offline
-  queue, no PDF generation and no team switching
-  ([flutter_ui/README.md](flutter_ui/README.md)).
+- Android only.
 - The Android app needs Android 8.0 or newer (min SDK 26).
 - Speech recognition is the phone's own recognizer, set to Romanian. The backend has a
   transcription endpoint (`/api/speech/transcribe`), but the Android app does not call it yet.

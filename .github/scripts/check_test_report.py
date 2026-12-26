@@ -5,9 +5,8 @@ A green job is not proof that tests ran: a wrong filter matches zero tests, a mi
 environment variable skips a whole file, and both still exit 0. This reads the results the
 runner wrote and decides for itself.
 
-Inputs (any mix, one suite per call):
+Input (one suite per call):
   --junit GLOB          JUnit XML from pytest (--junitxml), Gradle or the emulator run
-  --flutter-json FILE   output of `flutter test --reporter json`
 
 Allowed skips live in .github/test-skips.txt, one per line:
   <suite> <pattern>  # reason
@@ -21,7 +20,6 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import glob
-import json
 import os
 import sys
 import xml.etree.ElementTree as ET
@@ -88,40 +86,6 @@ def parse_junit(xml_text: str) -> list[Case]:
     return cases
 
 
-def parse_flutter_json(lines: list[str]) -> list[Case]:
-    """`flutter test --reporter json`: one JSON event per line."""
-    suites: dict[int, str] = {}
-    tests: dict[int, tuple[str, str]] = {}
-    cases = []
-    for line in lines:
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        kind = event.get("type")
-        if kind == "suite":
-            suite = event["suite"]
-            suites[suite["id"]] = Path(suite.get("path") or "").name
-        elif kind == "testStart":
-            test = event["test"]
-            tests[test["id"]] = (suites.get(test.get("suiteID"), ""), test.get("name", ""))
-        elif kind == "testDone":
-            if event.get("hidden"):
-                continue  # the runner's own "loading" pseudo-tests
-            file_name, name = tests.get(event["testID"], ("", str(event["testID"])))
-            if event.get("skipped"):
-                outcome = "skipped"
-            elif event.get("result") == "success":
-                outcome = "passed"
-            else:
-                outcome = "failed"
-            cases.append(Case(f"{file_name}.{name}" if file_name else name, outcome))
-    return cases
-
-
 def evaluate(suite: str, cases: list[Case], allowed: list[str]) -> Report:
     report = Report(suite, cases)
     for case in cases:
@@ -164,7 +128,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--suite", required=True, help="name used in the summary and in test-skips.txt")
     parser.add_argument("--junit", action="append", default=[], help="glob of JUnit XML files (repeatable)")
-    parser.add_argument("--flutter-json", help="file written by flutter test --reporter json")
     parser.add_argument("--skips", default=".github/test-skips.txt")
     parser.add_argument("--min-tests", type=int, default=1)
     args = parser.parse_args(argv)
@@ -173,8 +136,6 @@ def main(argv: list[str] | None = None) -> int:
     files = sorted({path for pattern in args.junit for path in glob.glob(pattern, recursive=True)})
     for path in files:
         cases += parse_junit(Path(path).read_text(encoding="utf-8"))
-    if args.flutter_json:
-        cases += parse_flutter_json(Path(args.flutter_json).read_text(encoding="utf-8").splitlines())
     if args.junit and not files:
         print(f"::error::{args.suite}: no JUnit files matched {args.junit}")
 
