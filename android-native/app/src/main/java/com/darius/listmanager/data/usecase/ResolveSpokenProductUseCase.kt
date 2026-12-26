@@ -60,10 +60,6 @@ class ResolveSpokenProductUseCase(
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) {
     companion object {
-        private const val AUTO_ADD_THRESHOLD = 0.82
-        // Variants that differ only in a supplier code ("... - SET A", "... - SET B") can tie.
-        // Adding one of them without asking would be a guess.
-        private const val AUTO_ADD_MARGIN = 0.05
         private const val SUGGESTIONS_THRESHOLD = 0.60
         // A one-letter slip in a short name ("meri" for "Mere") scores about 0.5, yet the right
         // product still stands far ahead of every other. Asking costs one tap; filing it as
@@ -384,7 +380,6 @@ class ResolveSpokenProductUseCase(
         }
 
         val runnerUp = rankedProducts.getOrNull(1)?.score
-        val clearlyAhead = runnerUp == null || topMatch.score - runnerUp >= AUTO_ADD_MARGIN
         // Needs a real runner-up: a lone weak candidate has nothing to stand clear of.
         val clearLeader = runnerUp != null &&
             topMatch.score >= CLEAR_LEADER_THRESHOLD &&
@@ -392,15 +387,11 @@ class ResolveSpokenProductUseCase(
 
         val catalog = fullCatalog ?: preparedLocalCatalog()
         val complete = AutoAddPolicy.withEveryWord(hypotheses.first(), catalog)
-        val onlyComplete = topMatch.score >= SUGGESTIONS_THRESHOLD && complete.singleOrNull() == topMatch.product.id
-        val sure = mayAdd && (
-            onlyComplete || topMatch.score >= AUTO_ADD_THRESHOLD && clearlyAhead &&
-                AutoAddPolicy.isSure(hypotheses, topMatch.product, catalog)
-            )
+        val sure = mayAdd && AutoAddPolicy.sureMatch(rankedProducts, hypotheses, catalog, complete) != null
 
         return when {
             sure -> {
-                android.util.Log.d("ResolveUseCase", "Decision: AutoAdd (${topMatch.score} >= $AUTO_ADD_THRESHOLD)")
+                android.util.Log.d("ResolveUseCase", "Decision: AutoAdd (${topMatch.score})")
                 ResolveResult.AutoAdd(topMatch.product, topMatch.score)
             }
             topMatch.score >= SUGGESTIONS_THRESHOLD || clearLeader || complete.isNotEmpty() -> {

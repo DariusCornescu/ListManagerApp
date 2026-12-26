@@ -3,9 +3,11 @@ package com.darius.listmanager.data.usecase
 import android.util.Log
 import com.darius.listmanager.data.local.entity.ProductEntity
 import com.darius.listmanager.data.repository.ProductRepository
+import com.darius.listmanager.util.AutoAddPolicy
 import com.darius.listmanager.util.InventoryLineParser
 import com.darius.listmanager.util.PreparedCatalogCache
 import com.darius.listmanager.util.ProductRanker
+import com.darius.listmanager.util.SpokenQuantity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -47,8 +49,8 @@ class AddInventoryLinesUseCase(
 
     /**
      * Parse one raw line segment (catalog-aware split: "cuie de 5" keeps its number when
-     * the catalog recognizes the longer name) and adopt the catalog name and id only on a
-     * high-confidence match; otherwise the spoken text is kept.
+     * the catalog recognizes the longer name) and adopt the catalog name and id only when the
+     * shopping list would add the product without asking; otherwise the spoken text is kept.
      */
     private suspend fun resolve(segment: String): InventoryLine? = withContext(computeDispatcher) {
         val catalog = PreparedCatalogCache.get(localProducts())
@@ -57,9 +59,9 @@ class AddInventoryLinesUseCase(
         }
         if (parsed == null || parsed.nameText.isBlank()) return@withContext null
 
-        val product = ProductRanker.bestMatch(parsed.nameText, catalog)
-            ?.takeIf { it.score >= MATCH_THRESHOLD }
-            ?.product?.product
+        val said = listOf(SpokenQuantity.productText(parsed.nameText))
+        val ranked = ProductRanker.rankCandidates(said, catalog)
+        val product = AutoAddPolicy.sureMatch(ranked, said, catalog)?.product
         InventoryLine(
             name = product?.name ?: parsed.nameText,
             productId = product?.id,
@@ -79,6 +81,5 @@ class AddInventoryLinesUseCase(
 
     private companion object {
         const val TAG = "AddInventoryLines"
-        const val MATCH_THRESHOLD = 0.82
     }
 }

@@ -15,6 +15,32 @@ internal object AutoAddPolicy {
         "de", "cu", "la", "pe", "din", "pentru", "in", "si", "sau", "fara", "buc", "bucata", "bucati", "set",
     )
 
+    private const val THRESHOLD = 0.82
+
+    /** Enough for the only product with every word said: long names score low. */
+    private const val ONLY_COMPLETE_THRESHOLD = 0.60
+
+    // Variants that differ only in a supplier code ("... - SET A", "... - SET B") can tie.
+    // Adding one of them without asking would be a guess.
+    private const val MARGIN = 0.05
+
+    /**
+     * The first of [ranked] when it may be used without asking, else null. [complete] are the
+     * products [withEveryWord] of the first hypothesis.
+     */
+    fun sureMatch(
+        ranked: List<RankedProduct>,
+        hypotheses: List<String>,
+        catalog: PreparedCatalog,
+        complete: Set<Long> = withEveryWord(hypotheses.first(), catalog),
+    ): RankedProduct? {
+        val top = ranked.firstOrNull() ?: return null
+        if (top.score >= ONLY_COMPLETE_THRESHOLD && complete.singleOrNull() == top.product.id) return top
+        val runnerUp = ranked.getOrNull(1)?.score
+        val clearlyAhead = runnerUp == null || top.score - runnerUp >= MARGIN
+        return top.takeIf { it.score >= THRESHOLD && clearlyAhead && isSure(hypotheses, it.product, catalog) }
+    }
+
     /**
      * [hypotheses] are what the recognizer may have heard, best first, without the count.
      * One of them must fit [match] in full. The numbers of the first must fit in any case:
