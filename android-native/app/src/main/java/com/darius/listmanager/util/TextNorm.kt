@@ -18,6 +18,8 @@ object TextNorm {
 
     fun normalize(text: String): String {
         return text
+            // One way to write a decimal: names have "3,5X35" and dictation gives "3.5x35".
+            .replace(DECIMAL_COMMA, ".")
             .lowercase(Locale.getDefault())
             .removeDiacritics()
             .normalizeDimensionSeparators()
@@ -78,7 +80,7 @@ object TextNorm {
      * three parts also gives its first two, so "10.5x5.2" finds "10.5x5.2x2.1".
      */
     fun sizes(normalized: String): Set<String> =
-        DIMENSION.findAll(normalized.replace(DECIMAL_COMMA, "."))
+        DIMENSION.findAll(normalized)
             .flatMap { match ->
                 val parts = match.value.split('x').map { it.replace(".", "") }
                 listOfNotNull(parts.joinToString("x"), parts.take(2).joinToString("x").takeIf { parts.size > 2 })
@@ -91,7 +93,7 @@ object TextNorm {
      * two neighbouring parts.
      */
     internal fun exactSizes(normalized: String): Set<String> =
-        EXACT_SIZE.findAll(normalized.replace(DECIMAL_COMMA, "."))
+        EXACT_SIZE.findAll(normalized)
             .flatMap { match ->
                 val parts = NUMBER.findAll(match.value).map { canonicalNumber(it.value) }.toList()
                 parts.windowed(2) { it.joinToString("x") } + parts.joinToString("x")
@@ -100,7 +102,7 @@ object TextNorm {
 
     /** Every number in a normalized text, those of its sizes included, written one way. */
     internal fun exactNumbers(normalized: String): Set<String> =
-        NUMBER.findAll(normalized.replace(DECIMAL_COMMA, ".")).map { canonicalNumber(it.value) }.toSet()
+        NUMBER.findAll(normalized).map { canonicalNumber(it.value) }.toSet()
 
     /** "3.50" and "3.5" are the same number, "35" is not. */
     private fun canonicalNumber(number: String): String =

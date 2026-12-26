@@ -87,10 +87,10 @@ class AutoAddPolicyTest {
 
     @Test
     fun numbersAreWrittenOneWay() {
-        assertEquals(setOf("3.5x35"), TextNorm.exactSizes("surub 3,50 x 35"))
+        assertEquals(setOf("3.5x35"), TextNorm.exactSizes(TextNorm.normalize("surub 3,50 x 35")))
         assertEquals(setOf("3.5x35"), TextNorm.exactSizes("surub 3.5/35"))
         assertEquals(setOf("40x30", "30x20", "40x30x20"), TextNorm.exactSizes("cutie 40x30x20"))
-        assertEquals(setOf("2.5", "100"), TextNorm.exactNumbers("adeziv 2,50 kg 100 buc."))
+        assertEquals(setOf("2.5", "100"), TextNorm.exactNumbers(TextNorm.normalize("adeziv 2,50 kg 100 buc.")))
     }
 
     @Test

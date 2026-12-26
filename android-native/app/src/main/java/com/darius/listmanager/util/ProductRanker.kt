@@ -31,7 +31,10 @@ class PreparedText internal constructor(internal val text: String) {
 
 class PreparedProduct internal constructor(val product: ProductEntity) {
     internal val name = PreparedText(TextNorm.normalize(product.name))
-    internal val aliases: List<PreparedText> = product.aliases?.split(",")
+    internal val aliases: List<PreparedText> = product.aliases
+        // Live updates used to store a missing alias as the word "null".
+        ?.takeUnless { it == "null" }
+        ?.split(ALIAS_SEPARATOR)
         ?.map { PreparedText(TextNorm.normalize(it)) }
         ?: emptyList()
 
@@ -87,6 +90,9 @@ class PreparedProduct internal constructor(val product: ProductEntity) {
         }
     }
 }
+
+// The admin page writes aliases as "a|b", imports as "a,b". In "3,5x35" the comma is a decimal.
+private val ALIAS_SEPARATOR = Regex("\\||(?<!\\d),|,(?!\\d)")
 
 // Dictation writes every size as "AxB"; a name may write it "A/B".
 private val SIZE_SLASH = Regex("(?<=\\d)/(?=\\d)")
