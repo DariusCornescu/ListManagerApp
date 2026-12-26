@@ -92,4 +92,30 @@ class AutoAddPolicyTest {
         assertEquals(setOf("40x30", "30x20", "40x30x20"), TextNorm.exactSizes("cutie 40x30x20"))
         assertEquals(setOf("2.5", "100"), TextNorm.exactNumbers("adeziv 2,50 kg 100 buc."))
     }
+
+    @Test
+    fun productsWithEveryWordAreFoundInAnyOrder() {
+        val catalog = ProductRanker.prepare(
+            listOf(
+                product(1, "CS 35050 ȘURUB DE CONSTRUCȚII CU CAP ÎNECAT"),
+                product(2, "Surub metric cap 8x40"),
+                product(3, "Surub", "surub"),
+            ),
+        )
+
+        assertEquals(setOf(1L), AutoAddPolicy.withEveryWord("surub constructii cap", catalog))
+        assertEquals(setOf(2L), AutoAddPolicy.withEveryWord("cap metric surub", catalog))
+        assertEquals(emptySet<Long>(), AutoAddPolicy.withEveryWord("surub metric 8x50", catalog))
+        // One word says too little.
+        assertEquals(emptySet<Long>(), AutoAddPolicy.withEveryWord("surub", catalog))
+    }
+
+    @Test
+    fun theFirstWordSaysWhatAProductIs() {
+        val tea = product(1, "Ceai verde bio", "verde bio ceai")
+
+        assertTrue(AutoAddPolicy.startsLike("ceai verde", tea))
+        assertFalse(AutoAddPolicy.startsLike("verde", tea))
+        assertTrue(AutoAddPolicy.startsLike("verde", tea.copy(aliases = "verde")))
+    }
 }

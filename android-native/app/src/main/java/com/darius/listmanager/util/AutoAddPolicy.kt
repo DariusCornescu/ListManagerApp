@@ -44,11 +44,32 @@ internal object AutoAddPolicy {
         return meaningfulWords(PreparedText(spokenText)).all(product::mentions)
     }
 
-    /** Whether [spokenText] opens with the word that says what [match] is: "ceai" in "Ceai verde". */
+    /** Whether [spokenText] is several words and some product has every one of them. */
+    fun isInOneProduct(spokenText: String, catalog: PreparedCatalog): Boolean {
+        val said = PreparedText(spokenText)
+        return meaningfulWords(said).size >= 2 && catalog.sharingWordsWith(said).any { fitsExactly(it, said) }
+    }
+
+    /**
+     * The products with every word and number of [spokenText], when it is more than one word.
+     * Long names score low against a few of their words, yet these are what was said.
+     */
+    fun withEveryWord(spokenText: String, catalog: PreparedCatalog): Set<Long> {
+        val said = PreparedText(spokenText)
+        if (meaningfulWords(said).size < 2) return emptySet()
+        return catalog.sharingWordsWith(said).filter { fitsExactly(it, said) }.map { it.product.id }.toSet()
+    }
+
+    /**
+     * Whether [spokenText] opens with the word that says what [match] is, "ceai" in "Ceai
+     * verde", or is what it is called. Aliases may list the words of a name in another order,
+     * so only a whole one counts.
+     */
     fun startsLike(spokenText: String, match: ProductEntity): Boolean {
         val product = PreparedProduct(match)
-        val first = meaningfulWords(PreparedText(spokenText)).firstOrNull() ?: return false
-        return product.startsWithWord(first)
+        val said = PreparedText(spokenText)
+        val first = meaningfulWords(said).firstOrNull() ?: return false
+        return product.isCalled(said) || product.startsWithWord(first)
     }
 
     private fun meaningfulWords(said: PreparedText): List<String> =

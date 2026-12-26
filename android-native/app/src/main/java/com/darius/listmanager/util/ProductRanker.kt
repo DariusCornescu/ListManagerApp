@@ -57,13 +57,9 @@ class PreparedProduct internal constructor(val product: ProductEntity) {
             spoken.exactNumbers.all { number -> own.any { number in it.exactNumbers } }
     }
 
-    /** Whether the name or an alias opens with [word], in this or another ending. */
-    internal fun startsWithWord(word: String): Boolean {
-        val stem = TextNorm.wordStem(word)
-        return (listOf(name) + aliases).any { own ->
-            TextNorm.wordStem(canonicalWord(own.text.substringBefore(' '))) == stem
-        }
-    }
+    /** Whether the name opens with [word], in this or another ending. */
+    internal fun startsWithWord(word: String): Boolean =
+        TextNorm.wordStem(canonicalWord(name.text.substringBefore(' '))) == TextNorm.wordStem(word)
 
     /** Whether a spoken word is one of this product's words, in this or another ending. */
     internal fun hasWord(word: String): Boolean {

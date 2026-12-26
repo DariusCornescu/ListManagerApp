@@ -18,6 +18,12 @@ object PhraseSegmenter {
         "sticla", "sticle", "kilogram", "kilograme", "kg", "litru", "litri",
     )
 
+    // Fillers that may also open a product's name ("cutie carton") or belong to its count.
+    private val packagingTokens = setOf(
+        "bucata", "bucati", "cutie", "cutii", "bax", "baxuri", "sticla", "sticle",
+        "kilogram", "kilograme", "kg", "litru", "litri",
+    )
+
     // "3,5" is a decimal, not two items.
     private val DECIMAL_COMMA = Regex("(?<=\\d),(?=\\d)")
     // "20 * 175", "4 x 40", "6 pe 100", "40 x 30 x 20": a size, written as one token so its
@@ -30,6 +36,12 @@ object PhraseSegmenter {
     private val DIMENSION_TOKEN = Regex("^\\d+(?:\\.\\d+)?(?:x\\d+(?:\\.\\d+)?)+$")
     // "cameră pe 26 pe 175": the first "pe" introduces the size and is not part of any name.
     private val PE_BEFORE_SIZE = Regex("\\bpe\\s+(?=\\d+(?:\\.\\d+)?x\\d)", RegexOption.IGNORE_CASE)
+    // "500ml", "1.5l", "40x60cm": says how much of a product, never which one.
+    private val AMOUNT_TOKEN = Regex(
+        "^\\d+(?:\\.\\d+)?(?:x\\d+(?:\\.\\d+)?)*(?:ml|cl|l|g|gr|kg|mm|cm|m|w|v)$|^\\d+\\.\\d+$",
+        RegexOption.IGNORE_CASE,
+    )
+    private val UNIT_TOKENS = setOf("kg", "kilogram", "kilograme", "litru", "litri", "l", "ml", "g", "gr", "cm", "mm", "m")
     private val LIST_SEPARATORS = Regex("[,;:\\n]+")
     private val WHITESPACE = Regex("\\s+")
 
@@ -43,6 +55,29 @@ object PhraseSegmenter {
         .split(WHITESPACE)
         .map { it.trim('.', '!', '?') }
         .filter { it.isNotBlank() }
+
+    private fun isAmount(token: String): Boolean = AMOUNT_TOKEN.matches(token) || isDimension(token)
+
+    /**
+     * A count said after its product, as (tokens used, whether it is a measure): "2" in
+     * "pâine 2 și lapte 3", "5 kg" in "adeziv 5 kg". Null unless the phrase ends or something
+     * separates it there, because in "pâine 2 lapte" the count belongs to the milk.
+     */
+    private fun countAfterProduct(tokens: List<String>, at: Int, product: Part?): Pair<Int, Boolean>? {
+        if (product == null || SpokenQuantity.hasExplicitPrefix(product.text)) return null
+        val rest = tokens.subList(at, tokens.size)
+        val used = if (rest.first().toIntOrNull()?.let { it > 0 } == true) {
+            1
+        } else {
+            SpokenQuantity.unambiguousNumberWords(rest.map(TextNorm::normalize))?.second ?: return null
+        }
+        fun endsAt(index: Int) = index >= rest.size || TextNorm.normalize(rest[index]) in boundaryTokens
+        return when {
+            endsAt(used) -> used to false
+            TextNorm.normalize(rest[used]) in UNIT_TOKENS && endsAt(used + 1) -> used + 1 to true
+            else -> null
+        }
+    }
 
     internal fun isDimension(token: String): Boolean = DIMENSION_TOKEN.matches(token)
 
@@ -61,8 +96,9 @@ object PhraseSegmenter {
         threshold: Double,
         maxWindow: Int = 4,
         strays: (window: String, word: String, rest: String) -> Boolean = { _, _, _ -> false },
+        isOneProduct: (window: String) -> Boolean = { false },
         scoreOf: (String) -> Double
-    ): List<String> = parts(text, threshold, maxWindow, strays, scoreOf).map { it.text }
+    ): List<String> = parts(text, threshold, maxWindow, strays, isOneProduct, scoreOf).map { it.text }
 
     /**
      * Greedily segment [text]. At each position, evaluate windows of 1..[maxWindow]
@@ -77,12 +113,20 @@ object PhraseSegmenter {
      * when unmatched words come right before it and the rest scores higher on its own
      * ("perie sârmă săpun vase" must not take "sârmă" into "săpun vase"), at the end when the
      * word starts a product of its own ("cui" in "roată 26x175 cui 3x35").
+     *
+     * [isOneProduct] tells that a single product has all the words of a window. Such a window
+     * is not cut, even when its first word alone scores higher because it is some product's
+     * alias: "surub metric cap" is not "surub" and something else.
+     *
+     * Words that join products ("și", "plus") or only introduce them ("vreau") are dropped
+     * unless the match is better with them, as in "sare și piper".
      */
     internal fun parts(
         text: String,
         threshold: Double,
         maxWindow: Int = 4,
         strays: (window: String, word: String, rest: String) -> Boolean = { _, _, _ -> false },
+        isOneProduct: (window: String) -> Boolean = { false },
         scoreOf: (String) -> Double
     ): List<Part> {
         val tokens = tokenize(text)
@@ -98,7 +142,41 @@ object PhraseSegmenter {
         }
         var quantityPrefix: String? = null
         var i = 0
+
+        fun isJoiner(at: Int) = TextNorm.normalize(tokens[at]) in boundaryTokens
+        fun isFiller(at: Int) = TextNorm.normalize(tokens[at]) in fillerTokens
+        fun bestScoreFrom(at: Int): Double =
+            (1..minOf(maxWindow, tokens.size - at)).maxOfOrNull { scoreOf(tokens.subList(at, at + it).joinToString(" ")) }
+                ?: Double.NEGATIVE_INFINITY
+
+        /** Whether the word at [i] only leads to the product after it: "si" in "si lapte". */
+        fun onlyLeadsOn(): Boolean {
+            val opensProduct = quantityPrefix == null && TextNorm.normalize(tokens[i]) in packagingTokens
+            if (opensProduct || (!isJoiner(i) && !isFiller(i))) return false
+            val next = (i + 1 until tokens.size).firstOrNull { !isJoiner(it) && !isFiller(it) } ?: return false
+            return bestScoreFrom(next).let { it >= threshold && it >= bestScoreFrom(i) }
+        }
+
         while (i < tokens.size) {
+            val countAfter = if (quantityPrefix == null && leftover.isEmpty()) {
+                countAfterProduct(tokens, i, segments.lastOrNull()?.takeIf { !separated && it.matched })
+            } else {
+                null
+            }
+            if (countAfter != null) {
+                val (used, amount) = countAfter
+                val product = segments.last()
+                if (amount) {
+                    // "adeziv 5 kg": a measure, to be compared with the product's own.
+                    add(tokens.subList(i, i + used).joinToString(" "), matched = false)
+                } else {
+                    val count = tokens.subList(i, i + used).joinToString(" ")
+                    segments[segments.lastIndex] = product.copy(text = "$count ${product.text}")
+                    separated = true
+                }
+                i += used
+                continue
+            }
             if (quantityPrefix == null && SpokenQuantity.isQuantityToken(tokens[i])) {
                 if (leftover.isNotEmpty()) {
                     add(leftover.joinToString(" "), matched = false)
@@ -112,16 +190,32 @@ object PhraseSegmenter {
                 continue
             }
 
+            if (onlyLeadsOn()) {
+                if (leftover.isNotEmpty()) {
+                    add(leftover.joinToString(" "), matched = false)
+                    leftover.clear()
+                }
+                separated = true
+                i++
+                continue
+            }
+
             var bestLen = 0
             var bestScore = Double.NEGATIVE_INFINITY
             val maxLen = minOf(maxWindow, tokens.size - i)
             for (len in 1..maxLen) {
                 val window = tokens.subList(i, i + len).joinToString(" ")
-                val s = scoreOf(window)
+                // An amount alone names no product, however well "3l" matches one.
+                val s = if (tokens.subList(i, i + len).all(::isAmount)) 0.0 else scoreOf(window)
                 if (s > bestScore || (s == bestScore && len > bestLen)) {
                     bestScore = s
                     bestLen = len
                 }
+            }
+            if (bestScore >= threshold) {
+                bestLen = (maxLen downTo bestLen + 1).firstOrNull { len ->
+                    (i until i + len).none(::isJoiner) && isOneProduct(tokens.subList(i, i + len).joinToString(" "))
+                } ?: bestLen
             }
             fun window(from: Int, len: Int) = tokens.subList(from, from + len).joinToString(" ")
             // A word that only rides along in front of a better match belongs with the

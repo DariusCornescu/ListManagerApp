@@ -45,7 +45,9 @@ sealed class ResolveResult {
  * Decision thresholds:
  * - >= 0.82: Auto-add (high confidence), when no other product is within 0.05 and the
  *   product accounts for everything that was said ([AutoAddPolicy])
- * - >= 0.60: Show suggestions (medium confidence)
+ * - >= 0.60: Auto-add when it is the only product with every word said; otherwise show
+ *   suggestions (medium confidence)
+ * - below, when some product has every word said: show suggestions
  * - >= 0.50 and at least 0.20 ahead of the runner-up: show suggestions (a clear leader)
  * - otherwise: Store as unknown (low confidence)
  */
@@ -141,6 +143,7 @@ class ResolveSpokenProductUseCase(
                     product != null && !product.mentions(word) &&
                         matchOf(rest)?.product?.product?.id == product.product.id
                 },
+                isOneProduct = { window -> AutoAddPolicy.isInOneProduct(window, catalog) },
             ) { window ->
                 matchOf(window)?.score ?: 0.0
             }.ifEmpty { whole }
@@ -387,17 +390,23 @@ class ResolveSpokenProductUseCase(
             topMatch.score >= CLEAR_LEADER_THRESHOLD &&
             topMatch.score - runnerUp >= CLEAR_LEADER_MARGIN
 
-        val sure = mayAdd && topMatch.score >= AUTO_ADD_THRESHOLD && clearlyAhead &&
-            AutoAddPolicy.isSure(hypotheses, topMatch.product, fullCatalog ?: preparedLocalCatalog())
+        val catalog = fullCatalog ?: preparedLocalCatalog()
+        val complete = AutoAddPolicy.withEveryWord(hypotheses.first(), catalog)
+        val onlyComplete = topMatch.score >= SUGGESTIONS_THRESHOLD && complete.singleOrNull() == topMatch.product.id
+        val sure = mayAdd && (
+            onlyComplete || topMatch.score >= AUTO_ADD_THRESHOLD && clearlyAhead &&
+                AutoAddPolicy.isSure(hypotheses, topMatch.product, catalog)
+            )
 
         return when {
             sure -> {
                 android.util.Log.d("ResolveUseCase", "Decision: AutoAdd (${topMatch.score} >= $AUTO_ADD_THRESHOLD)")
                 ResolveResult.AutoAdd(topMatch.product, topMatch.score)
             }
-            topMatch.score >= SUGGESTIONS_THRESHOLD || clearLeader -> {
+            topMatch.score >= SUGGESTIONS_THRESHOLD || clearLeader || complete.isNotEmpty() -> {
                 android.util.Log.d("ResolveUseCase", "Decision: Suggestions (${topMatch.score}, clear leader: $clearLeader)")
-                val suggestions = rankedProducts.take(MAX_SUGGESTIONS)
+                val (fitting, others) = rankedProducts.partition { it.product.id in complete }
+                val suggestions = (fitting + others).take(MAX_SUGGESTIONS)
                 ResolveResult.Suggestions(suggestions)
             }
             else -> {

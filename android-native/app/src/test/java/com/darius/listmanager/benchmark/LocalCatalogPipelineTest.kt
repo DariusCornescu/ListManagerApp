@@ -130,33 +130,35 @@ class LocalCatalogPipelineTest {
             run("inventorySaid", said.map { it to it.text() }, pipeline::inventory)
             run("inventoryOtherSize", otherSize, pipeline::inventory)
 
-            var parts = 0
-            var found = 0
-            var cut = 0
-            var wrong = 0
             val lists = List(LISTS) { List(2 + random.nextInt(2)) { sayable.random(random) } }
-            val lines = mutableListOf<String>()
-            val phrases = lists.map { items -> items.joinToString(" și ") { it.text() } }
-            val answers = inParallel(phrases, pipeline::list)
-            lists.forEachIndexed { at, items ->
-                val phrase = phrases[at]
-                val heard = answers[at]
-                val reached = heard.flatMap {
-                    when (it) {
-                        is Heard.Added -> listOf(it.productId)
-                        is Heard.Asked -> it.productIds
-                        Heard.Unknown -> emptyList()
-                    }
-                }.toSet()
-                parts += items.size
-                found += items.count { it.product.id in reached }
-                if (heard.size == items.size) cut++
-                wrong += heard.filterIsInstance<Heard.Added>()
-                    .count { added -> items.none { fits(added.productId, it) } }
-                lines += "${heard.size}/${items.size}\t$phrase"
+            for ((set, separator) in listOf("lists" to " și ", "listsInOneBreath" to " ")) {
+                var parts = 0
+                var found = 0
+                var cut = 0
+                var wrong = 0
+                val lines = mutableListOf<String>()
+                val phrases = lists.map { items -> items.joinToString(separator) { it.text() } }
+                val answers = inParallel(phrases, pipeline::list)
+                lists.forEachIndexed { at, items ->
+                    val phrase = phrases[at]
+                    val heard = answers[at]
+                    val reached = heard.flatMap {
+                        when (it) {
+                            is Heard.Added -> listOf(it.productId)
+                            is Heard.Asked -> it.productIds
+                            Heard.Unknown -> emptyList()
+                        }
+                    }.toSet()
+                    parts += items.size
+                    found += items.count { it.product.id in reached }
+                    if (heard.size == items.size) cut++
+                    wrong += heard.filterIsInstance<Heard.Added>()
+                        .count { added -> items.none { fits(added.productId, it) } }
+                    lines += "${heard.size}/${items.size}\t$phrase"
+                }
+                println("VOICE_PIPELINE_LOCAL set=$set phrases=$LISTS cutRight=$cut said=$parts found=$found wrong=$wrong")
+                File(report, "$set.tsv").writeText(lines.joinToString("\n"))
             }
-            println("VOICE_PIPELINE_LOCAL set=lists phrases=$LISTS cutRight=$cut said=$parts found=$found wrong=$wrong")
-            File(report, "lists.tsv").writeText(lines.joinToString("\n"))
         }
     }
 
