@@ -5,6 +5,36 @@ Newest entries on top.
 
 ---
 
+## 2026-12-26 - Lost or mixed data: first round of fixes after the audit
+
+One branch per fix. All are merged.
+
+**Merged**
+- #82: CI keeps the Android jars Robolectric needs and retries their download. Only the full
+  Android job saves the shared Gradle cache, because a smaller job was saving an incomplete one.
+- #83: `GET /api/session/active` without `team_id` returns only the caller's own list.
+- #84: the phone never stores a team's list as Personal, and moves back one stored that way.
+- #85: the account is known as soon as login succeeds, so new work is not saved as a guest's.
+- #86: changing the password keeps the login on that phone.
+- #87: an older build no longer empties the database of a newer one. It closes at startup until the
+  newer build is installed again.
+
+**Checked**
+- #84 to #87 merged together: `testDebugUnitTest testReleaseUnitTest`, 1163 run, 0 failed, 8 skipped.
+- #83: 577 backend tests pass; the 13 that need PostgreSQL run in CI.
+- Not checked: nothing in this round ran on a real phone.
+
+**Next**
+- Check that #83 is live. On 2026-12-26 production still ran a version without the #64 endpoints,
+  although GitHub reports a successful deploy of them on 2026-12-24.
+- Send a new Android build only after #83 is live. Against the old server, #84 can close an older
+  personal list that a team's list was hiding.
+
+**Open questions**
+- What to do with work already saved under the guest account.
+
+---
+
 ## 2026-12-26 - Flutter client removed (EX-43)
 
 The Flutter client is not needed for now, so Android is the only client.
