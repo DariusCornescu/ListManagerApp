@@ -7,11 +7,13 @@ Newest entries on top.
 
 ## 2026-12-26 - Lost or mixed data: first round of fixes after the audit
 
-One branch per fix. All are in review.
+One branch per fix.
+
+**Merged**
+- #82: CI keeps the Android jars Robolectric needs and retries their download. Only the full
+  Android job saves the shared Gradle cache, because a smaller job was saving an incomplete one.
 
 **In review**
-- #82: CI keeps the Android jars Robolectric needs and retries their download, so one refused
-  download no longer fails the run.
 - #83: `GET /api/session/active` without `team_id` returns only the caller's own list.
 - #84: the phone never stores a team's list as Personal, and moves back one stored that way.
 - #85: the account is known as soon as login succeeds, so new work is not saved as a guest's.
