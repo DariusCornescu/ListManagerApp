@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import sys
 import unittest
 from pathlib import Path
@@ -38,7 +37,7 @@ class TestReportTest(unittest.TestCase):
     def test_allowed_and_unexpected_skips(self):
         allowed = report.read_allowlist(
             "# comment\nandroid-unit *.LocalCatalogSegmentationBenchmarkTest.*  # needs a catalog\n"
-            "flutter x.*  # other suite\n",
+            "backend x.*  # other suite\n",
             "android-unit",
         )
         result = report.evaluate("android-unit", report.parse_junit(JUNIT), allowed)
@@ -58,29 +57,6 @@ class TestReportTest(unittest.TestCase):
     def test_allowlist_needs_a_reason(self):
         with self.assertRaises(report.AllowlistError):
             report.read_allowlist("android-unit *.Foo.*\n", "android-unit")
-
-    def test_flutter_json(self):
-        events = [
-            {"type": "suite", "suite": {"id": 0, "path": "/w/flutter_ui/test/backend_contract_test.dart"}},
-            {"type": "testStart", "test": {"id": 1, "name": "loading x", "suiteID": 0}},
-            {"type": "testDone", "testID": 1, "result": "success", "hidden": True, "skipped": False},
-            {"type": "testStart", "test": {"id": 2, "name": "logs in", "suiteID": 0}},
-            {"type": "testDone", "testID": 2, "result": "success", "hidden": False, "skipped": True},
-            {"type": "suite", "suite": {"id": 3, "path": "test/api_client_test.dart"}},
-            {"type": "testStart", "test": {"id": 4, "name": "parses", "suiteID": 3}},
-            {"type": "testDone", "testID": 4, "result": "success", "hidden": False, "skipped": False},
-            {"type": "testStart", "test": {"id": 5, "name": "breaks", "suiteID": 3}},
-            {"type": "testDone", "testID": 5, "result": "error", "hidden": False, "skipped": False},
-        ]
-        cases = report.parse_flutter_json(["noise"] + [json.dumps(e) for e in events])
-        self.assertEqual(
-            cases,
-            [
-                report.Case("backend_contract_test.dart.logs in", "skipped"),
-                report.Case("api_client_test.dart.parses", "passed"),
-                report.Case("api_client_test.dart.breaks", "failed"),
-            ],
-        )
 
     def test_summary_mentions_counts(self):
         result = report.evaluate("backend", [report.Case("a.b", "passed")], [])

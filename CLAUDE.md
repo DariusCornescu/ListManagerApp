@@ -8,10 +8,8 @@ groups items by distributor for PDF generation.
 
 Monorepo layout:
 - `backend-fastapi/` — FastAPI backend (Python). App package in `backend-fastapi/app/`.
-- `android-native/` — Android app (Kotlin, Jetpack Compose, Room). The primary, most
-  complete client. Holds the voice + similarity-ranking code.
-- `flutter_ui/` — Flutter client on the real API: login, catalog, shared list, live updates.
-  No voice, offline queue or PDFs; see `flutter_ui/README.md`.
+- `android-native/` — Android app (Kotlin, Jetpack Compose, Room). The only
+  client. Holds the voice + similarity-ranking code.
 
 > There is **no** `vendor/listmanager-speech/` package and **no** backend similarity
 > ranker. The ranker and speech handling live on-device in `android-native/`. See
@@ -25,7 +23,6 @@ PowerShell on Windows. Run each from its own subdirectory.
 - Backend tests: `cd backend-fastapi; .\venv\Scripts\Activate.ps1; pytest -q` (config in `pytest.ini`)
 - Android build: `cd android-native; .\gradlew assembleDebug`
 - Android tests: `cd android-native; .\gradlew testDebug` (instrumented: `connectedAndroidTest`)
-- Flutter: `cd flutter_ui; flutter test` / `flutter run`
 
 ## Stack facts (do not guess — these are the truth)
 - DB: SQLite in dev (`backend-fastapi/listmanager.db`), PostgreSQL in prod via

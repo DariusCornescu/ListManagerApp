@@ -29,7 +29,6 @@ jobs:
     outputs:
       backend: ${{ github.event_name != 'pull_request' || steps.filter.outputs.backend == 'true' }}
       android: ${{ github.event_name != 'pull_request' || steps.filter.outputs.android == 'true' }}
-      flutter: ${{ github.event_name != 'pull_request' || steps.filter.outputs.flutter == 'true' }}
       workflows: ${{ github.event_name != 'pull_request' || steps.filter.outputs.workflows == 'true' }}
       # The contract between the Android client and the backend breaks from either side.
       e2e: ${{ github.event_name != 'pull_request' || steps.filter.outputs.backend == 'true' || steps.filter.outputs.android == 'true' }}
@@ -44,9 +43,6 @@ jobs:
               - '.github/workflows/ci.yml'
             android:
               - 'android-native/**'
-              - '.github/workflows/ci.yml'
-            flutter:
-              - 'flutter_ui/**'
               - '.github/workflows/ci.yml'
             workflows:
               - '.github/**'
@@ -274,29 +270,6 @@ jobs:
         if: failure()
         run: cat "$RUNNER_TEMP/uvicorn.log"
 
-  flutter:
-    needs: changes
-    if: needs.changes.outputs.flutter == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: flutter_ui
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          channel: stable
-          flutter-version: "3.47.9"
-          cache: true
-      - run: flutter pub get
-      - run: flutter analyze
-      - run: flutter test --file-reporter "json:$RUNNER_TEMP/flutter-tests.json"
-      - name: Every Flutter test ran, or is an allowed skip
-        if: ${{ !cancelled() }}
-        working-directory: .
-        run: python3 .github/scripts/check_test_report.py --suite flutter --flutter-json "$RUNNER_TEMP/flutter-tests.json"
-
   actionlint:
     needs: changes
     if: needs.changes.outputs.workflows == 'true'
@@ -361,7 +334,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [changes, backend, android, android-instrumented, e2e-contract, flutter, actionlint, ci-scripts, hygiene]
+    needs: [changes, backend, android, android-instrumented, e2e-contract, actionlint, ci-scripts, hygiene]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

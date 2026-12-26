@@ -244,7 +244,6 @@ naming and the extra gates are described in [`.github/workflows/README.md`](.git
     - `android-instrumented`: the instrumented tests on an API 34 emulator.
   - `backend-fastapi/**` or `android-native/**` runs `e2e-contract`: the Android client against
     a live backend.
-  - `flutter_ui/**` runs `flutter`: analyze and test.
   - `.github/**` runs `actionlint` (which also runs shellcheck) and `ci-scripts` (the tests of
     `.github/scripts`).
 
@@ -263,7 +262,7 @@ naming and the extra gates are described in [`.github/workflows/README.md`](.git
   - **When CI fails on `development`:** it opens one issue labelled `development-red`.
   - **When CI is green again:** it closes that issue.
   - It never blocks a merge.
-- **Caching and updates.** pip, Gradle and the Flutter SDK are cached. Actions are pinned to
+- **Caching and updates.** pip and Gradle are cached. Actions are pinned to
   commit SHAs. Dependabot (`.github/dependabot.yml`) opens one grouped pull request a week when
   they have updates.
 

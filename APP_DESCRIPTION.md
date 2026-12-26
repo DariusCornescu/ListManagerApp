@@ -60,7 +60,6 @@
 ### Architecture
 
 - **Native Android** (Kotlin) with Jetpack Compose UI
-- **Flutter UI** alternative implementation
 - **FastAPI backend** with PostgreSQL database
 - **WebSocket** for real-time updates
 - **Retrofit** for REST API communication
@@ -107,7 +106,6 @@ Unrecognized voice inputs are saved for review, allowing employees to add new pr
 ## Platform Support
 
 - **Android Native** (Kotlin + Jetpack Compose)
-- **Flutter** (cross-platform alternative)
 - **Backend API** (FastAPI + PostgreSQL)
 
 ---
