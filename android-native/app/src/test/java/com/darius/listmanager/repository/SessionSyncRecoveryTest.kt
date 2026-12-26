@@ -9,6 +9,7 @@ import com.darius.listmanager.data.workspace.SessionSnapshotStore
 import com.darius.listmanager.network.*
 import com.darius.listmanager.sync.SyncService
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -346,6 +347,79 @@ class SessionSyncRecoveryTest {
         assertEquals(7, db.sessionItemDao().getItem(10, 7)!!.quantity)
         assertEquals(6, db.sessionItemDao().getItem(10, 7)!!.version)
         assertTrue(db.pendingOperationDao().getUnfinished().isEmpty())
+    }
+
+    /**
+     * Two products added offline, then an edit to the first. Meanwhile a teammate added a row,
+     * so the server's id for the first one is the next id this phone would have used itself.
+     */
+    private suspend fun syncAfterATeammateAddedARow(
+        edit: suspend SessionRepository.() -> Unit,
+    ): Map<Long, Int> {
+        db.productDao().insert(ProductEntity(8, "Second", 1))
+        db.productDao().insert(ProductEntity(9, "Known", 1))
+        db.sessionItemDao().insert(SessionItemEntity(id = 500, sessionId = 10, productId = 9))
+        queuedAdd()
+        repo(api()).addOrIncrementItem(10, 8, 1)
+        repo(api()).edit()
+
+        val server = mutableMapOf<Long, GlobalSessionItemDTO>()
+        var nextId = 502L
+        val service = worker(api(
+            add = { request ->
+                val row = dto(request.quantity, 1).copy(id = nextId++, product_id = request.product_id)
+                server[row.id] = row
+                Response.success(row)
+            },
+            update = { id, request ->
+                val row = server.getValue(id).copy(quantity = request.quantity, version = request.version + 1)
+                server[id] = row
+                Response.success(row)
+            },
+            delete = { id -> server.remove(id); Response.success(Unit) },
+        ))
+        assertTrue(service.syncPendingOperations() is SyncResult.Success)
+        val onServer = server.values.associate { it.product_id to it.quantity }
+        val onPhone = db.sessionItemDao().getItems(10).filter { it.id != 500L }.associate { it.productId to it.quantity }
+        assertEquals("the phone and the server agree", onServer, onPhone)
+        return onServer
+    }
+
+    @Test fun offlineQuantity_reachesItsOwnProduct_whenATeammateAddedRows() = runBlocking {
+        assertEquals(mapOf(7L to 20, 8L to 1), syncAfterATeammateAddedARow { setItemQuantity(10, 7, 20) })
+    }
+
+    @Test fun offlineDelete_removesItsOwnProduct_whenATeammateAddedRows() = runBlocking {
+        assertEquals(
+            mapOf(8L to 1),
+            syncAfterATeammateAddedARow { deleteItem(db.sessionItemDao().getItem(10, 7)!!.id) },
+        )
+    }
+
+    @Test fun aRowAddedAfterADelete_neverReusesItsId() = runBlocking {
+        db.productDao().insert(ProductEntity(8, "Second", 1))
+        val items = db.sessionItemDao()
+        items.addOrIncrement(10, 7)
+        val first = items.getItem(10, 7)!!.id
+        items.deleteById(first)
+        items.addOrIncrement(10, 8)
+
+        assertTrue(first < 0)
+        assertTrue(items.getItem(10, 8)!!.id < first)
+    }
+
+    @Test fun newestRowsComeFirst_whetherOrNotTheServerHasThem() = runBlocking {
+        db.productDao().insert(ProductEntity(8, "Second", 1))
+        db.productDao().insert(ProductEntity(9, "Known", 1))
+        db.productDao().insert(ProductEntity(11, "Known later", 1))
+        val items = db.sessionItemDao()
+        items.insert(SessionItemEntity(id = 500, sessionId = 10, productId = 9))
+        items.insert(SessionItemEntity(id = 501, sessionId = 10, productId = 11))
+        items.addOrIncrement(10, 7)
+        items.addOrIncrement(10, 8)
+
+        assertEquals(listOf(8L, 7L, 11L, 9L), items.getItemsWithProductFlow(10).first().map { it.productId })
+        assertEquals(listOf(9L, 11L, 7L, 8L), items.getItems(10).map { it.productId })
     }
 
     @Test fun queuedAddThenDelete_usesServerId_withoutResurrectingLocalRow() = runBlocking {
