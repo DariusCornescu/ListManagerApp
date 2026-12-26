@@ -121,6 +121,11 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     syncService.saveAuthToken(loginResponse.access_token)
                     syncService.saveRefreshToken(loginResponse.refresh_token)
                     syncService.clearAuthenticatedUserId()
+                    // An expired login keeps the open team, and its list shows before the server
+                    // can say that someone else has no access to it.
+                    if (getSavedUsername() != username) {
+                        WorkspaceManager.getInstance(getApplication()).fallbackToPersonal()
+                    }
                     saveUsername(username)
                     // A different account may be logging in — drop the previous
                     // account's role until loadCurrentUser() confirms the new one.
