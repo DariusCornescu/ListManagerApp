@@ -113,9 +113,17 @@ class ProductPicker(
     private fun searchCatalog(catalog: CatalogIndex, text: String): PickerSearchState {
         if (catalog.groups.all { it.products.isEmpty() }) return PickerSearchState(PickerStatus.EmptyCatalog)
         if (text.isBlank()) return PickerSearchState(PickerStatus.EmptyQuery)
-        val found = filterCatalog(catalog.groups, text, catalog.productKeys).flatMap { group ->
-            group.products.map { PickerProduct(it.id, it.name, group.distributor.distributorName) }
-        }
+        val words = searchWords(text)
+        val found = filterCatalog(catalog.groups, text, catalog.productKeys)
+            .flatMap { group ->
+                group.products.map { product ->
+                    searchRank(product, words) to
+                        PickerProduct(product.id, product.name, group.distributor.distributorName)
+                }
+            }
+            // Best first across distributors; equal ones keep the catalog's order.
+            .sortedBy { (rank, _) -> rank }
+            .map { (_, product) -> product }
         val status = if (found.isEmpty()) PickerStatus.NoResults else PickerStatus.Results
         return PickerSearchState(status, found)
     }
