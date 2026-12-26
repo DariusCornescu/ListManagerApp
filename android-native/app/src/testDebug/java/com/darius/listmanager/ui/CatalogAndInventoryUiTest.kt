@@ -49,6 +49,7 @@ import com.darius.listmanager.ui.theme.AppTheme
 import com.darius.listmanager.ui.viewmodel.DistributorWithProducts
 import com.darius.listmanager.ui.viewmodel.EditProductUiState
 import com.darius.listmanager.ui.viewmodel.InventoryUiState
+import com.darius.listmanager.util.InventoryLineParser
 import com.darius.listmanager.ui.viewmodel.filterCatalog
 import com.darius.listmanager.ui.viewmodel.productSearchKey
 import org.junit.Assert.assertEquals
@@ -408,11 +409,18 @@ class CatalogAndInventoryUiTest {
     @Test fun inventory_listening_showsWhatItHeard() {
         rule.setContent {
             Inventory(
-                InventoryUiState(items = rows, speechState = SpeechState.Partial("zahăr zece"), partialText = "zahăr zece"),
+                InventoryUiState(
+                    items = rows,
+                    speechState = SpeechState.Partial("sare 3 2 lei zahăr 10"),
+                    partialText = "sare 3 2 lei zahăr 10",
+                    drafts = InventoryLineParser.parseMultiple("sare 3 2 lei zahăr 10"),
+                ),
             )
         }
 
-        rule.onNodeWithText("zahăr zece").assertExists()
+        rule.onNodeWithText("sare 3 2 lei zahăr 10").assertExists()
+        rule.onNodeWithText("sare · 3 · 2,00 lei").assertExists()
+        rule.onNodeWithText("zahăr · 10 · …").assertExists()
         shoot("inventory-listening")
     }
 

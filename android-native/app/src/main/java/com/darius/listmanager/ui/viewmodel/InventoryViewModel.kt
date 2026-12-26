@@ -25,11 +25,13 @@ import com.darius.listmanager.util.InventoryLineParser
 import com.darius.listmanager.util.InventoryMath
 import com.darius.listmanager.util.ParsedInventoryLine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 data class InventoryUiState(
@@ -40,7 +42,8 @@ data class InventoryUiState(
     val isGeneratingPdf: Boolean = false,
     val generatedPdf: File? = null,
     val partialText: String? = null,
-    val draft: ParsedInventoryLine? = null,
+    /** The rows heard so far in this phrase. They are saved once its text is final. */
+    val drafts: List<ParsedInventoryLine> = emptyList(),
     val continuous: Boolean = false
 )
 
@@ -61,9 +64,6 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _uiState = MutableStateFlow(InventoryUiState())
     val uiState: StateFlow<InventoryUiState> = _uiState.asStateFlow()
-
-    /** How many segments of the CURRENT utterance were already inserted live. */
-    private var committedSegments = 0
 
     init {
         viewModelScope.launch {
@@ -92,28 +92,19 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 when {
                     heard.isNotBlank() -> {
-                        // Live "chatbot" feedback: raw words + a draft row parsed
-                        // from the CURRENT (last) segment. Plain parse — partials
-                        // fire several times a second; catalog scoring runs at
-                        // insert time.
-                        val segments = InventoryLineParser.segmentLines(heard)
+                        // Live "chatbot" feedback: raw words + the rows they make so
+                        // far. Nothing is saved yet: the recognizer still corrects
+                        // earlier words ("2" becomes "20"). Plain parse — partials fire
+                        // several times a second; catalog scoring runs at insert time.
                         _uiState.value = _uiState.value.copy(
                             speechState = state,
                             partialText = heard,
-                            draft = segments.lastOrNull()?.let { InventoryLineParser.parse(it) }
+                            drafts = InventoryLineParser.parseMultiple(heard)
                         )
-                        // Fluent dictation: the moment a NEXT line starts, the
-                        // previous one is complete — insert it live. No forced
-                        // pauses; lines are cut from TEXT, not from silence.
-                        if (_uiState.value.continuous && segments.size - 1 > committedSegments) {
-                            val completed = segments.subList(committedSegments, segments.size - 1).toList()
-                            committedSegments = segments.size - 1
-                            viewModelScope.launch { insertSegments(completed) }
-                        }
                     }
                     state is SpeechState.Final -> {
                         _uiState.value = _uiState.value.copy(
-                            speechState = state, partialText = null, draft = null
+                            speechState = state, partialText = null, drafts = emptyList()
                         )
                         if (!_uiState.value.continuous) {
                             // One line per tap: stop BEFORE the provider's policy
@@ -122,19 +113,13 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
                             // alive and restarts by itself.
                             speechRepository.stopListening()
                         }
-                        val segments = InventoryLineParser.segmentLines(state.text)
-                        val remaining = if (committedSegments < segments.size) {
-                            segments.subList(committedSegments, segments.size).toList()
-                        } else emptyList()
-                        committedSegments = 0
-                        addSegments(remaining)
+                        addSegments(InventoryLineParser.segmentLines(state.text))
                     }
                     else -> {
                         // Idle / Listening / Error: a new utterance begins (or
-                        // the session ended) — reset the live-commit cursor.
-                        committedSegments = 0
+                        // the session ended).
                         _uiState.value = _uiState.value.copy(
-                            speechState = state, partialText = null, draft = null
+                            speechState = state, partialText = null, drafts = emptyList()
                         )
                     }
                 }
@@ -152,8 +137,12 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
     /** The Stop button: what was said until now still becomes rows. */
     fun finishListening() { speechRepository.finishListening() }
 
-    /** The screen went away. */
-    fun stopListening() { speechRepository.stopListening() }
+    /** The screen went away: the rows on it are saved as heard, since no final text will come. */
+    fun stopListening() {
+        val heard = _uiState.value.partialText
+        speechRepository.stopListening()
+        if (heard != null) addSegments(InventoryLineParser.segmentLines(heard))
+    }
 
     fun setContinuous(enabled: Boolean) {
         _uiState.value = _uiState.value.copy(continuous = enabled)
@@ -161,11 +150,11 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
 
     // ==================== Rows ====================
 
-    /** Insert every remaining segment of an utterance (Final). */
+    /** Insert every segment of an utterance. Leaving the screen does not cut it short. */
     private fun addSegments(segments: List<String>) {
         if (segments.isEmpty()) return
         viewModelScope.launch {
-            val lines = insertSegments(segments)
+            val lines = withContext(NonCancellable) { insertSegments(segments) }
             val message = if (segments.size > 1) {
                 val added = lines.count { it != null }
                 if (added == 1) "Adăugat un rând" else "Adăugate: $added rânduri"

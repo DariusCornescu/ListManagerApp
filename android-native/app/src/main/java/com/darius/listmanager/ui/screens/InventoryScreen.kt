@@ -283,6 +283,8 @@ private fun InventoryRow(item: InventoryItemEntity, onClick: () -> Unit, modifie
     }
 }
 
+private const val MAX_DRAFT_ROWS = 4
+
 @Composable
 internal fun InventoryFooter(
     state: InventoryUiState,
@@ -314,7 +316,8 @@ internal fun InventoryFooter(
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
-                            state.draft?.let { draft ->
+                            // The latest ones: a long phrase must not push the list off the screen.
+                            state.drafts.takeLast(MAX_DRAFT_ROWS).forEach { draft ->
                                 Spacer(Modifier.height(4.dp))
                                 Text(
                                     listOf(

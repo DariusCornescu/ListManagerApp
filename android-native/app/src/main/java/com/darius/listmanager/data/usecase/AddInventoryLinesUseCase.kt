@@ -27,8 +27,8 @@ data class InventoryLine(
  * Turns dictated inventory segments into rows.
  *
  * Parsing and ranking score the whole catalog, so they run on [computeDispatcher]. Batches
- * are handled one after another: a line cut from a partial result must be stored before the
- * lines that were said after it, even when those are quicker to match.
+ * are handled one after another: the rows of one phrase must be stored before those of the
+ * next, even when those are quicker to match.
  */
 class AddInventoryLinesUseCase(
     private val productRepository: ProductRepository,
