@@ -267,6 +267,16 @@ class SessionViewModel internal constructor(
                 return@launch
             }
 
+            if (pdfs.isEmpty()) {
+                // The checked list was emptied or got its server id meanwhile. Nothing was ordered.
+                _uiState.value = _uiState.value.copy(
+                    isGeneratingPdfs = false,
+                    message = "Lista s-a schimbat între timp. Verifică din nou înainte de PDF.",
+                )
+                refresh()
+                return@launch
+            }
+
             Log.d("SessionViewModel", "Generated ${pdfs.size} PDFs")
             pdfs.forEach { (distributor, file) ->
                 Log.d("SessionViewModel", "  - $distributor: ${file.absolutePath}")

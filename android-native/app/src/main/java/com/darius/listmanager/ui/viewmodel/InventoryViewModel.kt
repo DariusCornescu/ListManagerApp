@@ -25,13 +25,11 @@ import com.darius.listmanager.util.InventoryLineParser
 import com.darius.listmanager.util.InventoryMath
 import com.darius.listmanager.util.ParsedInventoryLine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 
 data class InventoryUiState(
@@ -155,8 +153,8 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
     /** Insert every segment of an utterance. Leaving the screen does not cut it short. */
     private fun addSegments(segments: List<String>) {
         if (segments.isEmpty()) return
-        viewModelScope.launch {
-            val lines = withContext(NonCancellable) { insertSegments(segments) }
+        viewModelScope.launchEdit {
+            val lines = insertSegments(segments)
             val message = if (segments.size > 1) {
                 val added = lines.count { it != null }
                 if (added == 1) "Adăugat un rând" else "Adăugate: $added rânduri"

@@ -33,7 +33,7 @@ class InventoryRepository(
 
     /** The account is read before the wait: someone else may be signed in after it. */
     private suspend fun <T> edit(block: suspend (account: Long) -> T): T {
-        val account = account()
+        val account = editAccountOr(::account)
         return SessionWriteCoordinator.mutex.withLock { block(account) }
     }
 

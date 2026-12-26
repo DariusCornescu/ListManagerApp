@@ -20,6 +20,8 @@ nothing.
 - The same branch: deleting a product while its add is being sent used to do nothing, and an edit
   on an offline list just as it got its server id was lost or closed the app. Both now reach the
   right row. An edit that waits through a sign-out stays with the account that made it.
+- The same branch: if the list changes between the check and the PDFs so that nothing is left to
+  print, it stays open and the app asks for a new check. It used to be closed.
 
 **Checked**
 - The full Android unit suite, debug and release, and the preview build. Not run on a phone.

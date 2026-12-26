@@ -502,6 +502,44 @@ class SessionSyncRecoveryTest {
         assertTrue(db.pendingOperationDao().getUnfinished().isEmpty())
     }
 
+    @Test fun anOfflineListThatGotItsServerId_isNotClosedOrEmptiedByItsOldId() = runBlocking {
+        db.sessionDao().deleteById(10)
+        val local = repo(api()).getOrCreateActiveSession(null)
+        repo(api()).addOrIncrementItem(local.id, 7, 2)
+        val remote = api(
+            createSession = { Response.success(sessionDto(50, requireNotNull(it.client_uuid))) },
+            addWithSession = { id, r -> Response.success(dto(r.quantity).copy(session_id = id)) },
+        )
+        worker(remote).syncPendingOperations()
+
+        assertTrue(runCatching { repo(remote).completeSessionWriteThrough(local.id) }.isFailure)
+        assertTrue(runCatching { repo(remote).clearSession(local.id) }.isFailure)
+
+        assertEquals(true, db.sessionDao().getById(50)?.isActive)
+        assertEquals(2, db.sessionItemDao().getItem(50, 7)?.quantity)
+        assertTrue(db.pendingOperationDao().getUnfinished().isEmpty())
+    }
+
+    @Test fun aPhraseFinishedAfterSignOut_goesToTheListOfWhoSaidIt() = runBlocking {
+        db.sessionDao().deleteById(10)
+        db.productDao().insert(ProductEntity(8, "Second product", 1))
+        var signedIn: Long? = 1
+        val list = SessionRepository(
+            db.sessionDao(), db.sessionItemDao(), api(),
+            PendingOperationRepository(db.pendingOperationDao()) { signedIn }, SessionTransaction.room(db),
+        ) { signedIn }
+        withContext(EditAccount(1)) {
+            signedIn = 2
+            val session = list.getOrCreateActiveSession(null)
+            list.addOrIncrementItem(session.id, 7)
+            list.addOrIncrementItem(session.id, 8)
+        }
+        assertNull(db.sessionDao().getActiveSession(2, null))
+        assertEquals(2, db.sessionItemDao().getItems(db.sessionDao().getActiveSession(1, null)!!.id).size)
+        assertEquals(3, db.pendingOperationDao().getUnfinishedForUser(1).size)
+        assertTrue(db.pendingOperationDao().getUnfinishedForUser(2).isEmpty())
+    }
+
     @Test fun anEditStillWaitingAtSignOut_isKeptForItsAccount() = runBlocking {
         var signedIn: Long? = 1
         val sent = AtomicInteger()

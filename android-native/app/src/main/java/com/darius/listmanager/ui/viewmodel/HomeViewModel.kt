@@ -179,6 +179,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     @VisibleForTesting
     internal fun processSpokenText(spokenText: String, alternatives: List<String> = emptyList()) {
+        // Read now: matching takes seconds, and the workspace may be switched meanwhile.
+        val teamId = workspaceManager.currentWorkspace.value.teamIdOrNull
         viewModelScope.launchEdit {
             _uiState.value = _uiState.value.copy(isProcessing = true)
 
@@ -192,9 +194,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 // N-best alternatives sharpen matching on single-product utterances.
                 val results = resolveSpokenProductUseCase.resolveMultiple(spokenText, alternatives)
 
-                val session = sessionRepository.getOrCreateActiveSession(
-                    workspaceManager.currentWorkspace.value.teamIdOrNull
-                )
+                val session = sessionRepository.getOrCreateActiveSession(teamId)
 
                 var added = 0
                 var review = 0

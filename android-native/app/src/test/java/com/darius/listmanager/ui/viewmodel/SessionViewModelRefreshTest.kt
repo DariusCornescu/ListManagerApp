@@ -4,6 +4,7 @@ import android.os.Looper
 import androidx.lifecycle.viewModelScope
 import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.local.entity.DistributorEntity
+import com.darius.listmanager.data.local.entity.PendingOperationEntity
 import com.darius.listmanager.data.local.entity.ProductEntity
 import com.darius.listmanager.data.local.entity.SessionItemEntity
 import com.darius.listmanager.data.repository.SessionWriteCoordinator
@@ -52,6 +53,13 @@ class SessionViewModelRefreshTest {
             database.distributorDao().upsert(DistributorEntity(1, "Distribuitor"))
             database.productDao().insert(ProductEntity(7, "Lapte", 1))
             database.sessionItemDao().insert(SessionItemEntity(sessionId = session.id, productId = 7, quantity = 2))
+            // Edits wait behind this one, so no test sends a request.
+            database.pendingOperationDao().insert(
+                PendingOperationEntity(
+                    operationType = "COMPLETE_SESSION", resourceType = "SESSION", resourceId = 1,
+                    operationData = "{}", status = "WAITING", userId = 0,
+                )
+            )
         }
         waitUntil("the product") { state.items.size == 1 }
     }
@@ -96,6 +104,18 @@ class SessionViewModelRefreshTest {
             inDatabase { saved = database.sessionItemDao().getItem(shown.sessionId, 7)!!.quantity }
             saved == 4
         }
+    }
+
+    @Test
+    fun aListEmptiedBeforeItsPdfs_isNotClosed() {
+        val sessionId = state.items.single().sessionId
+        inDatabase { database.sessionItemDao().deleteAllInSession(sessionId) }
+
+        viewModel.generatePdfs()
+        waitUntil("the message") { state.message != null }
+
+        assertEquals(null, state.generatedPdfs)
+        inDatabase { assertTrue(database.sessionDao().getById(sessionId)!!.isActive) }
     }
 
     @Test

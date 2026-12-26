@@ -55,9 +55,16 @@ class SessionRepository(
      * someone else may be signed in after the wait, and the id the list has by then.
      */
     private suspend fun edit(sessionId: Long, block: suspend (account: Long, listId: Long) -> Unit) {
-        val account = accountScope()
+        val account = editAccountOr(::accountScope)
         mutex.withLock { block(account, currentId(sessionId)) }
     }
+
+    /**
+     * For edits of the whole list. An offline list can join the one its teammates have open, and
+     * emptying or closing theirs is not what was asked.
+     */
+    private fun requireSameList(asked: Long, now: Long) =
+        check(asked == now) { "List $asked became $now before the edit" }
 
     /** Sent later, in order: behind unsent work, or once the account that made it signs in again. */
     private suspend fun mustWait(account: Long): Boolean =
@@ -76,10 +83,14 @@ class SessionRepository(
     suspend fun getActiveSession(teamId: Long?): SessionEntity? =
         sessionDao.getActiveSession(accountScope(), teamId)
 
-    suspend fun getOrCreateActiveSession(teamId: Long?): SessionEntity = mutex.withLock {
+    suspend fun getOrCreateActiveSession(teamId: Long?): SessionEntity {
+        val account = editAccountOr(::accountScope)
+        return mutex.withLock { getOrCreateActiveSession(account, teamId) }
+    }
+
+    private suspend fun getOrCreateActiveSession(accountUserId: Long, teamId: Long?): SessionEntity {
         var resolved: SessionEntity? = null
         transaction.run {
-            val accountUserId = accountScope()
             var session = sessionDao.getActiveSession(accountUserId, teamId)
                 ?: sessionDao.getOrCreateActiveSession(
                     accountUserId,
@@ -93,12 +104,12 @@ class SessionRepository(
                     session = session.copy(clientUuid = clientUuid)
                     sessionDao.update(session)
                 }
-                val alreadyQueued = pendingOps.getUnfinished().any {
+                val alreadyQueued = pendingOps.getUnfinished(accountUserId).any {
                     it.operationType == OperationType.CREATE_SESSION.name &&
                         it.resourceId == session.id
                 }
                 if (!alreadyQueued) {
-                    val hadPreviousWork = pendingOps.getUnfinished().isNotEmpty()
+                    val hadPreviousWork = pendingOps.getUnfinished(accountUserId).isNotEmpty()
                     val createId = pendingOps.queueOperation(
                         OperationType.CREATE_SESSION,
                         ResourceType.SESSION,
@@ -109,6 +120,7 @@ class SessionRepository(
                             name = session.name,
                             teamId = session.teamId,
                         ),
+                        userId = accountUserId,
                     )
                     if (hadPreviousWork) pendingOps.markAsWaiting(createId)
 
@@ -124,6 +136,7 @@ class SessionRepository(
                                 item.productId,
                                 item.quantity,
                             ),
+                            userId = accountUserId,
                         )
                         pendingOps.markAsWaiting(addId)
                     }
@@ -131,7 +144,7 @@ class SessionRepository(
             }
             resolved = session
         }
-        requireNotNull(resolved)
+        return requireNotNull(resolved)
     }
 
     suspend fun activateServerSession(serverId: Long, name: String, teamId: Long?) {
@@ -144,6 +157,7 @@ class SessionRepository(
 
     /** Complete locally and persist an idempotent completion intent first. */
     suspend fun completeSessionWriteThrough(sessionId: Long) = edit(sessionId) { account, listId ->
+        requireSameList(asked = sessionId, now = listId)
         val waiting = mustWait(account) || listId <= 0
         var operationId = 0L
         transaction.run {
@@ -291,6 +305,7 @@ class SessionRepository(
     }
 
     suspend fun clearSession(sessionId: Long) = edit(sessionId) { account, listId ->
+        requireSameList(asked = sessionId, now = listId)
         persistRemoval(
             account,
             OperationData.ClearSession(listId),
