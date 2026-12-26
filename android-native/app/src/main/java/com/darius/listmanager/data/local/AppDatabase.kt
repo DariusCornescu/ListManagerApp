@@ -46,13 +46,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
-                val instance = Room.databaseBuilder(
-                    context.applicationContext,
-                    AppDatabase::class.java,
-                    "list_manager_db"
-                )
-                    .addMigrations(*MIGRATIONS)
-                    .fallbackToDestructiveMigration()
+                val instance = builder(context.applicationContext, "list_manager_db")
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)
@@ -69,6 +63,16 @@ abstract class AppDatabase : RoomDatabase() {
                 instance
             }
         }
+
+        /**
+         * Only the development versions before 7 may be recreated. Any other version this
+         * build can't open, such as one written by a newer build, fails instead of silently
+         * deleting unsent work.
+         */
+        internal fun builder(context: Context, name: String): RoomDatabase.Builder<AppDatabase> =
+            Room.databaseBuilder(context, AppDatabase::class.java, name)
+                .addMigrations(*MIGRATIONS)
+                .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2, 3, 4, 5, 6)
 
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
