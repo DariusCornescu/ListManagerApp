@@ -7,13 +7,11 @@ Newest entries on top.
 
 ## 2026-12-26 - Lost or mixed data: first round of fixes after the audit
 
-One branch per fix.
+One branch per fix. All are merged.
 
 **Merged**
 - #82: CI keeps the Android jars Robolectric needs and retries their download. Only the full
   Android job saves the shared Gradle cache, because a smaller job was saving an incomplete one.
-
-**In review**
 - #83: `GET /api/session/active` without `team_id` returns only the caller's own list.
 - #84: the phone never stores a team's list as Personal, and moves back one stored that way.
 - #85: the account is known as soon as login succeeds, so new work is not saved as a guest's.
@@ -27,7 +25,8 @@ One branch per fix.
 - Not checked: nothing in this round ran on a real phone.
 
 **Next**
-- Back up the production database, then merge #83. It will probably deploy #64 and its migration too.
+- Check that #83 is live. On 2026-12-26 production still ran a version without the #64 endpoints,
+  although GitHub reports a successful deploy of them on 2026-12-24.
 - Send a new Android build only after #83 is live. Against the old server, #84 can close an older
   personal list that a team's list was hiding.
 
