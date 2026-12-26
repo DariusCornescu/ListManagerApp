@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import auth_events, models, schemas
@@ -69,7 +70,12 @@ def register(request: Request, user_data: schemas.UserCreate, db: Session = Depe
     )
 
     db.add(new_user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Someone else took the name or the email after the checks above.
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Username or email already registered")
     db.refresh(new_user)
 
     return new_user
@@ -230,7 +236,12 @@ async def update_current_user_info(
             db, auth_events.PASSWORD_CHANGED, user_id=current_user.id, request=request
         )
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Someone else took the email after the check above.
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Email already registered")
     db.refresh(current_user)
     if update_data.password is not None:
         await manager.close_user(current_user.id)

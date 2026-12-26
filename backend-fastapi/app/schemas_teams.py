@@ -1,11 +1,11 @@
 # app/schemas_teams.py
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class TeamCreate(BaseModel):
-    name: str
+    name: str = Field(max_length=100)
 
 
 class TeamDTO(BaseModel):
@@ -26,7 +26,7 @@ class TeamMemberDTO(BaseModel):
 
 
 class InviteCreate(BaseModel):
-    role: Optional[str] = "member"
+    role: Optional[str] = Field(default="member", max_length=20)
 
 
 class InviteDTO(BaseModel):
@@ -42,4 +42,4 @@ class InviteAccept(BaseModel):
 
 
 class MemberUpdate(BaseModel):
-    role: str
+    role: str = Field(max_length=20)
