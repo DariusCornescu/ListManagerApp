@@ -66,6 +66,7 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
     val uiState: StateFlow<InventoryUiState> = _uiState.asStateFlow()
 
     init {
+        speechRepository.stopsAfterSilence = !_uiState.value.continuous
         viewModelScope.launch {
             inventoryRepository.adoptLegacyRows()
             refreshFromServer()
@@ -145,6 +146,7 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setContinuous(enabled: Boolean) {
+        speechRepository.stopsAfterSilence = !enabled
         _uiState.value = _uiState.value.copy(continuous = enabled)
     }
 

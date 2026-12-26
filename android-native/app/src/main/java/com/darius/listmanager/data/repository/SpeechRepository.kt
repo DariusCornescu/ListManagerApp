@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.Flow
 
 interface SpeechRepository {
     val speechState: Flow<SpeechState>
+    /** On when one phrase is expected: silence ends listening. Off: it goes on until stopped. */
+    var stopsAfterSilence: Boolean
     fun startListening()
     /** Closes the microphone and drops the phrase being said. */
     fun stopListening()

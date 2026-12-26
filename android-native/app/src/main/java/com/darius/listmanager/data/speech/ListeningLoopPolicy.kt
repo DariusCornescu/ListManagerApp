@@ -28,6 +28,15 @@ object ListeningLoopPolicy {
     private const val FIRST_RETRY_DELAY_MILLIS = 300L
 
     /**
+     * Silences in a row that end listening when one phrase is expected. The recognizer reports
+     * one after a few seconds, so the second still leaves time to look at the shelf.
+     */
+    const val MAX_SILENCES = 2
+
+    fun isSilence(event: RecognizerEvent): Boolean =
+        event == RecognizerEvent.NO_MATCH || event == RecognizerEvent.SPEECH_TIMEOUT
+
+    /**
      * Wait before retry number [attempt] (1-based), doubling each time, or null
      * once the limit is passed. The caller restarts the count after a result or
      * silence, but not at ready-for-speech, which also comes before a network error.

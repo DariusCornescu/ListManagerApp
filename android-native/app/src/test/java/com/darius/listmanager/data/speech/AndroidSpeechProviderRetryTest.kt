@@ -152,5 +152,39 @@ class AndroidSpeechProviderRetryTest {
         assertEquals(SpeechState.Listening, provider.speechState.valueNow())
     }
 
+    @Test
+    fun silence_endsListening_whenOnePhraseIsExpected() {
+        provider.stopsAfterSilence = true
+        fail(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        assertEquals("one silence still leaves time to look", SpeechState.Listening, provider.speechState.valueNow())
+        val last = latest()
+
+        fail(SpeechRecognizer.ERROR_NO_MATCH)
+        waitForRetry()
+
+        assertEquals(
+            SpeechState.Error("Nu am auzit nimic. Apasă microfonul și încearcă din nou."),
+            provider.speechState.valueNow(),
+        )
+        assertSame(last, latest())
+    }
+
+    @Test
+    fun onlySilencesInARow_endListening() {
+        provider.stopsAfterSilence = true
+        fail(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        shadowOf(latest()).triggerOnResults(
+            Bundle().apply { putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("lapte")) }
+        )
+        idle()
+        fail(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        assertEquals(SpeechState.Listening, provider.speechState.valueNow())
+
+        provider.startListening()
+        idle()
+        fail(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        assertEquals("a new start counts from zero", SpeechState.Listening, provider.speechState.valueNow())
+    }
+
     private fun StateFlow<SpeechState>.valueNow() = value
 }

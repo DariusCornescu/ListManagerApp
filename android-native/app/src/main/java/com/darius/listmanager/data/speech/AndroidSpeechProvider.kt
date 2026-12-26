@@ -31,7 +31,10 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
     private val sessionGate = RecognitionSessionGate()
     @Volatile
     private var endOfSpeechAt: Long? = null
+    override var stopsAfterSilence = false
+
     private var retryCount = 0
+    private var silences = 0
     private var generation = 0L
     /** The latest partial text of the phrase being said. */
     private var heard = ""
@@ -60,6 +63,7 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
         mainHandler.removeCallbacksAndMessages(null)
         generation = sessionGate.start()
         retryCount = 0
+        silences = 0
         beginRecognition(generation)
     }
 
@@ -148,6 +152,11 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
         errorMessage: String? = null,
     ) {
         if (!sessionGate.isCurrent(generation)) return
+        silences = if (ListeningLoopPolicy.isSilence(event)) silences + 1 else 0
+        if (stopsAfterSilence && silences >= ListeningLoopPolicy.MAX_SILENCES) {
+            closeAfterStop(generation, "Nu am auzit nimic. Apasă microfonul și încearcă din nou.")
+            return
+        }
         when (ListeningLoopPolicy.decide(event, wantListening = true)) {
             LoopAction.RESTART -> {
                 // A result or silence shows that the recognizer works.

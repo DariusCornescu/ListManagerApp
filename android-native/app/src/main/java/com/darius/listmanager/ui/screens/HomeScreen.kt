@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.darius.listmanager.ui.components.AppIconButton
 import com.darius.listmanager.ui.components.AppTopBar
+import com.darius.listmanager.ui.components.KeepScreenOnWhileDictating
 import com.darius.listmanager.ui.components.SaveStateChip
 import com.darius.listmanager.ui.viewmodel.HomeUiState
 import com.darius.listmanager.ui.viewmodel.HomeViewModel
@@ -68,6 +69,8 @@ fun HomeScreen(
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
+
+    KeepScreenOnWhileDictating(uiState.speechState)
 
     // The microphone never outlives the screen: background, navigation away, rotation.
     LifecycleStartEffect(viewModel) {
