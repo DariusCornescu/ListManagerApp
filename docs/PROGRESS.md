@@ -5,9 +5,30 @@ Newest entries on top.
 
 ---
 
+## 2026-12-26 - Flutter client removed (EX-43)
+
+The Flutter client is not needed for now, so Android is the only client.
+
+**Changed**
+- Deleted `flutter_ui/`, its CI job, its test report parser and its documentation.
+- The last version is in commit `2f11940`. To bring it back:
+  `git checkout 2f11940 -- flutter_ui`, then restore the CI job from the same commit.
+- The backend is unchanged. It still labels old Flutter sign-ins in the admin activity list.
+
+**Decided**
+- On Android 8 to 10, PDFs are deleted with the app. Accepted, so no storage permission.
+
+**Next**
+- Nothing else calls `GET /api/session/active` without a `team_id` to get a team's list, so it can
+  return only the personal list. That stops Personal from opening the team's list on Android.
+- Back up the production database before the next backend merge: it will probably deploy #64 and
+  its migration too.
+
+---
+
 ## 2026-12-24 - Mobile app round: voice, live updates, search and release build (EX-178 to EX-194)
 
-One branch per topic. All are merged except #75 and the crash recovery fix.
+One branch per topic. All are merged except #75.
 
 **Merged**
 - #63: pre-PDF check, data-loss fixes and offline team lists (EX-174 to EX-177).
@@ -24,12 +45,12 @@ One branch per topic. All are merged except #75 and the crash recovery fix.
   the upgrade rebuilds only the search index.
 - #73: the phone reports match counters and suggests aliases from review picks (EX-180, EX-181).
 - #74: `minSdk` from 34 to 26 (EX-194).
+- #79: crash recovery deletes the local database only when SQLite is corrupt. After any other error
+  it keeps the data and tries again on the next start.
 
 **In review**
 - #75: try its APK on a phone before merging. R8 shrinks the release build, 138.5 MB to 126.8 MB.
   `android-native/tools/check_release_shrink.py` checks the finished APK (EX-194).
-- `fix/crash-recovery-data-loss`: crash recovery deletes the local database only when SQLite is
-  corrupt. After any other error it keeps the data and tries again on the next start.
 
 **Checked**
 - #67 to #75 merged together, before their merge: `testDebugUnitTest testReleaseUnitTest
@@ -62,7 +83,6 @@ One branch per topic. All are merged except #75 and the crash recovery fix.
   one test. It needs an extra guard and a run on the real catalog.
 - An edit can still wait while other edits are being sent, because sending holds the write lock
   across its request.
-- On Android 8 to 10, PDFs are deleted with the app. Is that acceptable?
 - Build the release APK and run the check in "Android distribute", before the APK is sent?
 
 ---
