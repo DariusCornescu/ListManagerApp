@@ -358,12 +358,18 @@ class CatalogAndInventoryUiTest {
     )
 
     @Composable
-    private fun Inventory(state: InventoryUiState, dark: Boolean = false, onEdit: (InventoryItemEntity) -> Unit = {}) {
+    private fun Inventory(
+        state: InventoryUiState,
+        dark: Boolean = false,
+        onStart: () -> Unit = {},
+        onStop: () -> Unit = {},
+        onEdit: (InventoryItemEntity) -> Unit = {},
+    ) {
         Page(dark) {
             Column {
                 AppTopBar("Inventar", subtitle = inventorySubtitle(state.items.size), onBack = {})
                 InventoryContent(state.items, onEdit, Modifier.weight(1f))
-                InventoryFooter(state, {}, {}, {})
+                InventoryFooter(state, onStart, onStop, onExport = {}, onContinuousChange = {})
             }
         }
     }
@@ -408,6 +414,25 @@ class CatalogAndInventoryUiTest {
 
         rule.onNodeWithText("zahăr zece").assertExists()
         shoot("inventory-listening")
+    }
+
+    @Test fun inventory_microphoneStops_whileAPhraseIsBeingSaid() {
+        var starts = 0
+        var stops = 0
+        var speech by mutableStateOf<SpeechState>(SpeechState.Partial("zahăr zece"))
+        rule.setContent {
+            Inventory(InventoryUiState(items = rows, speechState = speech), onStart = { starts++ }, onStop = { stops++ })
+        }
+
+        rule.onNodeWithContentDescription("Oprește microfonul").performClick()
+        assertEquals(0 to 1, starts to stops)
+
+        speech = SpeechState.Finishing("zahăr zece")
+        rule.onNodeWithContentDescription("Se procesează").assertIsNotEnabled()
+
+        speech = SpeechState.Idle
+        rule.onNodeWithContentDescription("Pornește microfonul").performClick()
+        assertEquals(1 to 1, starts to stops)
     }
 
     @Test fun inventoryEdit_commaDecimals_andBlankMeansUnknown() {

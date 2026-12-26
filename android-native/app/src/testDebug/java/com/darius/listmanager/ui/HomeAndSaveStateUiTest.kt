@@ -270,6 +270,8 @@ class HomeAndSaveStateUiTest {
         assertEquals(StageKind.LISTENING, homeStageFor(SpeechState.Idle, true).kind)
         assertEquals(StageKind.LISTENING, homeStageFor(SpeechState.Listening, false).kind)
         assertEquals("x", homeStageFor(SpeechState.Partial("x"), false).text)
+        assertEquals("x", homeStageFor(SpeechState.Finishing("x"), false).text)
+        assertEquals(StageKind.LISTENING, homeStageFor(SpeechState.Finishing(""), false).kind)
         assertTrue(homeStageFor(SpeechState.Final("x"), false).seeking)
         assertEquals(StageKind.ERROR, homeStageFor(SpeechState.Error("x"), false).kind)
     }
@@ -280,6 +282,7 @@ class HomeAndSaveStateUiTest {
         // Continuous listening keeps processing earlier phrases while still recording.
         assertEquals(RecordAction.STOP, recordActionFor(SpeechState.Listening, true))
         assertEquals(RecordAction.STOP, recordActionFor(SpeechState.Partial("x"), false))
+        assertEquals(RecordAction.BUSY, recordActionFor(SpeechState.Finishing("x"), false))
         assertEquals(RecordAction.BUSY, recordActionFor(SpeechState.Final("x"), false))
         assertEquals(RecordAction.BUSY, recordActionFor(SpeechState.Idle, true))
         assertEquals(RecordAction.START, recordActionFor(SpeechState.Error("x"), false))

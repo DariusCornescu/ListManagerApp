@@ -85,16 +85,21 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             speechRepository.speechState.collect { state ->
-                when (state) {
-                    is SpeechState.Partial -> {
+                val heard = when (state) {
+                    is SpeechState.Partial -> state.text
+                    is SpeechState.Finishing -> state.text
+                    else -> ""
+                }
+                when {
+                    heard.isNotBlank() -> {
                         // Live "chatbot" feedback: raw words + a draft row parsed
                         // from the CURRENT (last) segment. Plain parse — partials
                         // fire several times a second; catalog scoring runs at
                         // insert time.
-                        val segments = InventoryLineParser.segmentLines(state.text)
+                        val segments = InventoryLineParser.segmentLines(heard)
                         _uiState.value = _uiState.value.copy(
                             speechState = state,
-                            partialText = state.text,
+                            partialText = heard,
                             draft = segments.lastOrNull()?.let { InventoryLineParser.parse(it) }
                         )
                         // Fluent dictation: the moment a NEXT line starts, the
@@ -106,7 +111,7 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
                             viewModelScope.launch { insertSegments(completed) }
                         }
                     }
-                    is SpeechState.Final -> {
+                    state is SpeechState.Final -> {
                         _uiState.value = _uiState.value.copy(
                             speechState = state, partialText = null, draft = null
                         )
@@ -144,6 +149,10 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
         speechRepository.startListening()
     }
 
+    /** The Stop button: what was said until now still becomes rows. */
+    fun finishListening() { speechRepository.finishListening() }
+
+    /** The screen went away. */
     fun stopListening() { speechRepository.stopListening() }
 
     fun setContinuous(enabled: Boolean) {

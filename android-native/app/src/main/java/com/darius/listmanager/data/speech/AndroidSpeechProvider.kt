@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 private const val TIMING_TAG = "DictationTiming"
 
+/** How long Stop waits for the recognizer's own text before using what was heard so far. */
+private const val FINISH_TIMEOUT_MILLIS = 4_000L
+
 class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
 
     private val _speechState = MutableStateFlow<SpeechState>(SpeechState.Idle)
@@ -29,6 +32,12 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
     @Volatile
     private var endOfSpeechAt: Long? = null
     private var retryCount = 0
+    private var generation = 0L
+    /** The latest partial text of the phrase being said. */
+    private var heard = ""
+    /** True from the start of a phrase until its result or error. */
+    private var recognizing = false
+    private var finishing = false
 
     private val recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -49,7 +58,7 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
         }
 
         mainHandler.removeCallbacksAndMessages(null)
-        val generation = sessionGate.start()
+        generation = sessionGate.start()
         retryCount = 0
         beginRecognition(generation)
     }
@@ -58,26 +67,71 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
         Log.d("Speech", "Stopping continuous listening")
         sessionGate.stop()
         mainHandler.removeCallbacksAndMessages(null)
+        closeRecognizer()
+        _speechState.value = SpeechState.Idle
+    }
+
+    override fun finishListening() {
+        if (finishing) return
+        if (!recognizing) {
+            // Between two phrases there is nothing to wait for.
+            stopListening()
+            return
+        }
+        Log.d("Speech", "Finishing the current phrase")
+        val session = generation
+        finishing = true
+        _speechState.value = SpeechState.Finishing(heard)
+        mainHandler.postDelayed({ endPhrase(session, takeHeard()) }, FINISH_TIMEOUT_MILLIS)
+        try {
+            speechRecognizer?.stopListening()
+        } catch (e: Exception) {
+            Log.e("Speech", "Error finishing the phrase", e)
+            endPhrase(session, takeHeard())
+        }
+    }
+
+    private fun closeRecognizer() {
+        recognizing = false
+        finishing = false
+        heard = ""
         try {
             speechRecognizer?.cancel()
             speechRecognizer?.destroy()
-            speechRecognizer = null
         } catch (e: Exception) {
-            Log.e("Speech", "Error stopping listener", e)
+            Log.e("Speech", "Error closing the recognizer", e)
         }
-        _speechState.value = SpeechState.Idle
+        speechRecognizer = null
+    }
+
+    private fun takeHeard(): String = heard.also { heard = "" }
+
+    /** After Stop: deliver [text], then close, with [errorMessage] if nothing could be kept. */
+    private fun endPhrase(generation: Long, text: String, errorMessage: String? = null) {
+        if (!sessionGate.isCurrent(generation)) return
+        if (text.isNotBlank()) _speechState.value = SpeechState.Final(text)
+        closeAfterStop(generation, errorMessage.takeIf { text.isBlank() })
+    }
+
+    /** Ends the session now. The state follows in a post, so a Final set just before is seen first. */
+    private fun closeAfterStop(generation: Long, errorMessage: String? = null) {
+        if (!sessionGate.stopIfCurrent(generation)) return
+        mainHandler.removeCallbacksAndMessages(null)
+        mainHandler.post {
+            closeRecognizer()
+            _speechState.value = errorMessage?.let { SpeechState.Error(it) } ?: SpeechState.Idle
+        }
     }
 
     /** (Re)create the recognizer for one utterance in the same explicit session. */
     private fun beginRecognition(generation: Long) {
         if (!sessionGate.isCurrent(generation)) return
-        speechRecognizer?.cancel()
-        speechRecognizer?.destroy()
-        speechRecognizer = null
+        closeRecognizer()
         initializeSpeechRecognizer(generation)
         try {
             if (!sessionGate.isCurrent(generation)) return
             speechRecognizer?.startListening(recognizerIntent)
+            recognizing = true
             _speechState.value = SpeechState.Listening
         } catch (e: Exception) {
             Log.e("Speech", "Failed to start listening", e)
@@ -164,13 +218,30 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
                         else -> "Recunoașterea vocală a eșuat (cod $error)."
                     }
                     Log.d("Speech", "onError code=$error -> $event")
-                    applyPolicy(generation, event, errorMessage = message)
+                    if (!sessionGate.isCurrent(generation)) return
+                    recognizing = false
+                    val unfinished = takeHeard()
+                    when {
+                        // Silence after Stop only means that nothing more was said.
+                        finishing -> endPhrase(
+                            generation, unfinished,
+                            errorMessage = message.takeIf { event == RecognizerEvent.TRANSIENT_ERROR },
+                        )
+                        // The recognizer gave up mid-phrase. What it had heard is better than nothing.
+                        unfinished.isNotBlank() -> {
+                            _speechState.value = SpeechState.Final(unfinished)
+                            mainHandler.post { applyPolicy(generation, event, errorMessage = message) }
+                        }
+                        else -> applyPolicy(generation, event, errorMessage = message)
+                    }
                 }
 
                 override fun onResults(results: Bundle?) {
                     if (!sessionGate.isCurrent(generation)) return
+                    recognizing = false
+                    val unfinished = takeHeard()
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val text = matches?.firstOrNull() ?: ""
+                    val text = matches?.firstOrNull()?.takeIf { it.isNotBlank() } ?: unfinished
                     val hypothesisCount = matches?.size ?: 0
                     // How long the recognizer took to hand over the text once speech ended.
                     val sinceEnd = endOfSpeechAt?.let { SystemClock.elapsedRealtime() - it }
@@ -183,7 +254,7 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
                         val alternatives = matches?.drop(1)?.filter { it.isNotBlank() } ?: emptyList()
                         _speechState.value = SpeechState.Final(text, alternatives)
                     }
-                    applyPolicy(generation, RecognizerEvent.RESULTS)
+                    if (finishing) closeAfterStop(generation) else applyPolicy(generation, RecognizerEvent.RESULTS)
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
@@ -191,7 +262,9 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
                     val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull() ?: ""
                     if (text.isNotBlank()) {
-                        _speechState.value = SpeechState.Partial(text)
+                        heard = text
+                        _speechState.value =
+                            if (finishing) SpeechState.Finishing(text) else SpeechState.Partial(text)
                     }
                 }
 
@@ -204,8 +277,6 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
         Log.d("Speech", "Releasing speech recognizer")
         sessionGate.stop()
         mainHandler.removeCallbacksAndMessages(null)
-        speechRecognizer?.cancel()
-        speechRecognizer?.destroy()
-        speechRecognizer = null
+        closeRecognizer()
     }
 }
