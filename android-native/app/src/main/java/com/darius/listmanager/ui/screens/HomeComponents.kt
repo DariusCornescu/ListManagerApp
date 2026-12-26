@@ -88,7 +88,7 @@ internal enum class RecordAction { START, STOP, BUSY }
 /** Stop must work while the recognizer is mid-phrase, not only between phrases. */
 internal fun recordActionFor(speechState: SpeechState, isProcessing: Boolean): RecordAction = when {
     speechState is SpeechState.Listening || speechState is SpeechState.Partial -> RecordAction.STOP
-    speechState is SpeechState.Final || isProcessing -> RecordAction.BUSY
+    speechState is SpeechState.Finishing || speechState is SpeechState.Final || isProcessing -> RecordAction.BUSY
     else -> RecordAction.START
 }
 
@@ -224,6 +224,9 @@ internal fun homeStageFor(speechState: SpeechState, isProcessing: Boolean): Home
     is SpeechState.Error -> HomeStageState(StageKind.ERROR, speechState.message)
     is SpeechState.Final -> HomeStageState(StageKind.HEARD, speechState.text, seeking = true)
     is SpeechState.Partial -> HomeStageState(StageKind.HEARD, speechState.text, seeking = isProcessing)
+    is SpeechState.Finishing ->
+        if (speechState.text.isBlank()) HomeStageState(StageKind.LISTENING, seeking = isProcessing)
+        else HomeStageState(StageKind.HEARD, speechState.text, seeking = isProcessing)
     SpeechState.Listening -> HomeStageState(StageKind.LISTENING, seeking = isProcessing)
     SpeechState.Idle ->
         if (isProcessing) HomeStageState(StageKind.LISTENING, seeking = true) else HomeStageState(StageKind.IDLE)

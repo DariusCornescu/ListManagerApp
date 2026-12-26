@@ -99,7 +99,7 @@ fun HomeScreen(
         HomeContent(
             uiState = uiState,
             onStart = ::checkPermissionAndStart,
-            onStop = viewModel::stopListening,
+            onStop = viewModel::finishListening,
             onUndoLastAdded = viewModel::undoLastAdded,
             onOpenSession = onNavigateToSession,
             onOpenResolve = onNavigateToResolve,

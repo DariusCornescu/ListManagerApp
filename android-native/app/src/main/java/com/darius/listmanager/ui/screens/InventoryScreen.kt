@@ -125,9 +125,8 @@ fun InventoryScreen(
         bottomBar = {
             InventoryFooter(
                 state = uiState,
-                onMic = {
-                    if (uiState.speechState is SpeechState.Listening) viewModel.stopListening() else checkPermissionAndStart()
-                },
+                onStart = ::checkPermissionAndStart,
+                onStop = viewModel::finishListening,
                 onExport = viewModel::exportPdf,
                 onContinuousChange = viewModel::setContinuous,
             )
@@ -287,12 +286,13 @@ private fun InventoryRow(item: InventoryItemEntity, onClick: () -> Unit, modifie
 @Composable
 internal fun InventoryFooter(
     state: InventoryUiState,
-    onMic: () -> Unit,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
     onExport: () -> Unit,
     onContinuousChange: (Boolean) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val listening = state.speechState is SpeechState.Listening || state.speechState is SpeechState.Partial
+    val action = recordActionFor(state.speechState, isProcessing = false)
     Column {
         HorizontalDivider(color = scheme.outline)
         Surface(color = scheme.background) {
@@ -302,7 +302,7 @@ internal fun InventoryFooter(
                     .navigationBarsPadding()
                     .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             ) {
-                AnimatedVisibility(visible = listening) {
+                AnimatedVisibility(visible = action != RecordAction.START) {
                     Surface(color = scheme.primaryContainer, contentColor = scheme.onPrimaryContainer, shape = RoundedCornerShape(16.dp)) {
                         Column(
                             modifier = Modifier
@@ -338,7 +338,7 @@ internal fun InventoryFooter(
                         )
                     }
                     ExportButton(state, onExport)
-                    InventoryMicButton(state.speechState is SpeechState.Listening, onMic)
+                    InventoryMicButton(action, onStart, onStop)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f)) {
@@ -369,21 +369,35 @@ private fun ExportButton(state: InventoryUiState, onExport: () -> Unit) {
 }
 
 @Composable
-private fun InventoryMicButton(listening: Boolean, onClick: () -> Unit) {
+private fun InventoryMicButton(action: RecordAction, onStart: () -> Unit, onStop: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val listening = action == RecordAction.STOP
     val corner by animateDpAsState(if (listening) 20.dp else 30.dp, tween(Motion.ShortMillis), label = "micCorner")
     val container by animateColorAsState(
-        if (listening) scheme.error else scheme.primary,
+        when (action) {
+            RecordAction.START -> scheme.primary
+            RecordAction.STOP -> scheme.error
+            RecordAction.BUSY -> scheme.surfaceVariant
+        },
         tween(Motion.ShortMillis),
         label = "micColor",
     )
-    val description = if (listening) "Oprește microfonul" else "Pornește microfonul"
+    val description = when (action) {
+        RecordAction.START -> "Pornește microfonul"
+        RecordAction.STOP -> "Oprește microfonul"
+        RecordAction.BUSY -> "Se procesează"
+    }
     val source = remember { MutableInteractionSource() }
     Surface(
-        onClick = onClick,
+        onClick = if (listening) onStop else onStart,
+        enabled = action != RecordAction.BUSY,
         shape = RoundedCornerShape(corner),
         color = container,
-        contentColor = if (listening) scheme.onError else scheme.onPrimary,
+        contentColor = when (action) {
+            RecordAction.START -> scheme.onPrimary
+            RecordAction.STOP -> scheme.onError
+            RecordAction.BUSY -> scheme.onSurfaceVariant
+        },
         shadowElevation = 4.dp,
         interactionSource = source,
         modifier = Modifier

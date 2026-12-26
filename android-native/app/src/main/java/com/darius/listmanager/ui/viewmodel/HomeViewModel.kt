@@ -167,6 +167,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    /** The Stop button: what was said until now is still added. */
+    fun finishListening() { speechRepository.finishListening() }
+
+    /** The screen went away: the phrase being said is dropped. */
     fun stopListening() { speechRepository.stopListening() }
 
     /** Turned off while listening, it stops after the phrase being said. */
