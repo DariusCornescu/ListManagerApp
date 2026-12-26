@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.local.entity.SessionEntity
 import com.darius.listmanager.data.model.OperationData
+import com.darius.listmanager.data.repository.SessionWriteCoordinator
 import com.darius.listmanager.network.GlobalSessionDTO
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -18,7 +19,19 @@ internal class SessionPromotion(private val database: AppDatabase) {
         dto: GlobalSessionDTO,
         requestedClientUuid: String,
         createOperationId: Long,
-    ) = database.withTransaction {
+    ) {
+        val promoted = promote(localSessionId, accountUserId, dto, requestedClientUuid, createOperationId)
+        if (promoted) SessionWriteCoordinator.sessionPromoted(localSessionId, dto.id)
+    }
+
+    /** False when the offline list keeps its id because it was already ordered. */
+    private suspend fun promote(
+        localSessionId: Long,
+        accountUserId: Long,
+        dto: GlobalSessionDTO,
+        requestedClientUuid: String,
+        createOperationId: Long,
+    ): Boolean = database.withTransaction {
         val sessions = database.sessionDao()
         val items = database.sessionItemDao()
         val pending = database.pendingOperationDao()
@@ -33,7 +46,7 @@ internal class SessionPromotion(private val database: AppDatabase) {
                 // Its PDFs are out, so sending the items again would order them twice, and
                 // completing would close the teammates' list. The local copy stays, inactive.
                 pending.markAsCompleted(createOperationId)
-                return@withTransaction
+                return@withTransaction false
             }
         }
 
@@ -117,6 +130,7 @@ internal class SessionPromotion(private val database: AppDatabase) {
         if (local != null && local.id != dto.id) sessions.deleteById(localSessionId)
         // Same transaction, so a crash cannot replay the creation after the queue was rewritten.
         pending.markAsCompleted(createOperationId)
+        true
     }
 
     /**

@@ -231,7 +231,7 @@ class SessionSyncRecoveryTest {
         offline.setItemQuantity(local.id, 7, 6)
         offline.addOrIncrementItem(local.id, 8, 1)
         offline.addOrIncrementItem(local.id, 9, 1)
-        offline.deleteItem(db.sessionItemDao().getItem(local.id, 9)!!.id)
+        offline.deleteItem(local.id, 9)
 
         val adds = mutableListOf<Pair<Long, AddItemRequest>>()
         assertTrue(worker(teamApi(adds)).syncPendingOperations() is SyncResult.Success)
@@ -392,7 +392,7 @@ class SessionSyncRecoveryTest {
     @Test fun offlineDelete_removesItsOwnProduct_whenATeammateAddedRows() = runBlocking {
         assertEquals(
             mapOf(8L to 1),
-            syncAfterATeammateAddedARow { deleteItem(db.sessionItemDao().getItem(10, 7)!!.id) },
+            syncAfterATeammateAddedARow { deleteItem(10, 7) },
         )
     }
 
@@ -422,9 +422,145 @@ class SessionSyncRecoveryTest {
         assertEquals(listOf(9L, 11L, 7L, 8L), items.getItems(10).map { it.productId })
     }
 
+    /** Runs [edits] while the add of 3 x product 7 is still being sent, then lets it end. */
+    private suspend fun whileTheAddIsSent(remote: ListManagerApi, edits: suspend CoroutineScope.() -> Unit) {
+        coroutineScope {
+            launch(start = CoroutineStart.UNDISPATCHED) { repo(remote).addOrIncrementItem(10, 7, 3) }
+            edits()
+        }
+    }
+
+    @Test fun tapsMadeDuringARequest_allCount() = runBlocking {
+        val answer = CompletableDeferred<Unit>()
+        val sent = mutableListOf<UpdateItemRequest>()
+        val remote = api(
+            add = { answer.await(); Response.success(dto(it.quantity)) },
+            update = { _, r -> sent += r; Response.success(dto(r.quantity, r.version + 1)) },
+        )
+        whileTheAddIsSent(remote) {
+            repeat(2) { launch(start = CoroutineStart.UNDISPATCHED) { repo(remote).changeItemQuantity(10, 7, by = 1) } }
+            answer.complete(Unit)
+        }
+        assertEquals(5, db.sessionItemDao().getItem(10, 7)!!.quantity)
+        assertEquals(listOf(4 to 5, 5 to 6), sent.map { it.quantity to it.version })
+    }
+
+    @Test fun loweringStopsWhereAsked_andSendsNothingMore() = runBlocking {
+        db.sessionItemDao().insert(SessionItemEntity(500, 10, 7, 2, 5))
+        var sent = 0
+        val list = repo(api(update = { _, r -> sent++; Response.success(dto(r.quantity, r.version + 1)) }))
+        repeat(3) { list.changeItemQuantity(10, 7, by = -1, atLeast = 1) }
+        assertEquals(1, db.sessionItemDao().getItem(10, 7)!!.quantity)
+        assertEquals(1, sent)
+    }
+
+    @Test fun deletingARowWhileItsAddIsSent_removesItEverywhere() = runBlocking {
+        val answer = CompletableDeferred<Unit>()
+        val deleted = mutableListOf<Long>()
+        val remote = api(
+            add = { answer.await(); Response.success(dto(it.quantity)) },
+            delete = { deleted += it; Response.success(Unit) },
+        )
+        whileTheAddIsSent(remote) {
+            launch(start = CoroutineStart.UNDISPATCHED) { repo(remote).deleteItem(10, 7) }
+            answer.complete(Unit)
+        }
+        assertNull(db.sessionItemDao().getItem(10, 7))
+        assertEquals(listOf(500L), deleted)
+    }
+
+    @Test fun editsMadeWhileAnOfflineListGetsItsServerId_landOnThatList() = runBlocking {
+        db.sessionDao().deleteById(10)
+        db.productDao().insert(ProductEntity(8, "Second product", 1))
+        val local = repo(api()).getOrCreateActiveSession(null)
+        repo(api()).addOrIncrementItem(local.id, 7, 2)
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        val adds = mutableListOf<Pair<Long, Int>>()
+        val remote = api(
+            createSession = {
+                asked.complete(Unit)
+                answer.await()
+                Response.success(sessionDto(50, requireNotNull(it.client_uuid)))
+            },
+            addWithSession = { id, r ->
+                adds += id to r.quantity
+                Response.success(dto(r.quantity).copy(id = 500 + r.product_id, session_id = id, product_id = r.product_id))
+            },
+            update = { id, r -> Response.success(dto(r.quantity, r.version + 1).copy(id = id, session_id = 50)) },
+        )
+        coroutineScope {
+            launch { worker(remote).syncPendingOperations() }
+            asked.await()
+            launch(start = CoroutineStart.UNDISPATCHED) { repo(remote).changeItemQuantity(local.id, 7, by = 1) }
+            launch(start = CoroutineStart.UNDISPATCHED) { repo(remote).addOrIncrementItem(local.id, 8, 4) }
+            answer.complete(Unit)
+        }
+        assertNull(db.sessionDao().getById(local.id))
+        assertEquals(mapOf(7L to 3, 8L to 4), db.sessionItemDao().getItems(50).associate { it.productId to it.quantity })
+        assertEquals(listOf(50L to 2, 50L to 4), adds)
+        assertTrue(db.pendingOperationDao().getUnfinished().isEmpty())
+    }
+
+    @Test fun anOfflineListThatGotItsServerId_isNotClosedOrEmptiedByItsOldId() = runBlocking {
+        db.sessionDao().deleteById(10)
+        val local = repo(api()).getOrCreateActiveSession(null)
+        repo(api()).addOrIncrementItem(local.id, 7, 2)
+        val remote = api(
+            createSession = { Response.success(sessionDto(50, requireNotNull(it.client_uuid))) },
+            addWithSession = { id, r -> Response.success(dto(r.quantity).copy(session_id = id)) },
+        )
+        worker(remote).syncPendingOperations()
+
+        assertTrue(runCatching { repo(remote).completeSessionWriteThrough(local.id) }.isFailure)
+        assertTrue(runCatching { repo(remote).clearSession(local.id) }.isFailure)
+
+        assertEquals(true, db.sessionDao().getById(50)?.isActive)
+        assertEquals(2, db.sessionItemDao().getItem(50, 7)?.quantity)
+        assertTrue(db.pendingOperationDao().getUnfinished().isEmpty())
+    }
+
+    @Test fun aPhraseFinishedAfterSignOut_goesToTheListOfWhoSaidIt() = runBlocking {
+        db.sessionDao().deleteById(10)
+        db.productDao().insert(ProductEntity(8, "Second product", 1))
+        var signedIn: Long? = 1
+        val list = SessionRepository(
+            db.sessionDao(), db.sessionItemDao(), api(),
+            PendingOperationRepository(db.pendingOperationDao()) { signedIn }, SessionTransaction.room(db),
+        ) { signedIn }
+        withContext(EditAccount(1)) {
+            signedIn = 2
+            val session = list.getOrCreateActiveSession(null)
+            list.addOrIncrementItem(session.id, 7)
+            list.addOrIncrementItem(session.id, 8)
+        }
+        assertNull(db.sessionDao().getActiveSession(2, null))
+        assertEquals(2, db.sessionItemDao().getItems(db.sessionDao().getActiveSession(1, null)!!.id).size)
+        assertEquals(3, db.pendingOperationDao().getUnfinishedForUser(1).size)
+        assertTrue(db.pendingOperationDao().getUnfinishedForUser(2).isEmpty())
+    }
+
+    @Test fun anEditStillWaitingAtSignOut_isKeptForItsAccount() = runBlocking {
+        var signedIn: Long? = 1
+        val sent = AtomicInteger()
+        val list = SessionRepository(
+            db.sessionDao(), db.sessionItemDao(), api(add = { sent.incrementAndGet(); Response.success(dto(it.quantity)) }),
+            PendingOperationRepository(db.pendingOperationDao()) { signedIn }, SessionTransaction.room(db),
+        ) { signedIn }
+        SessionWriteCoordinator.mutex.lock()
+        coroutineScope {
+            launch(start = CoroutineStart.UNDISPATCHED) { list.addOrIncrementItem(10, 7, 3) }
+            signedIn = 2
+            SessionWriteCoordinator.mutex.unlock()
+        }
+        assertEquals(0, sent.get())
+        assertEquals("WAITING", db.pendingOperationDao().getUnfinishedForUser(1).single().status)
+        assertTrue(db.pendingOperationDao().getUnfinishedForUser(2).isEmpty())
+    }
+
     @Test fun queuedAddThenDelete_usesServerId_withoutResurrectingLocalRow() = runBlocking {
         queuedAdd()
-        repo(api()).deleteItem(db.sessionItemDao().getItem(10, 7)!!.id)
+        repo(api()).deleteItem(10, 7)
         val calls = AtomicInteger()
         assertTrue(worker(api(delete = { id ->
             calls.incrementAndGet()

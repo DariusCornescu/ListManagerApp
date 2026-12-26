@@ -20,6 +20,7 @@ import com.darius.listmanager.data.workspace.WorkspaceManager
 import com.darius.listmanager.data.workspace.WorkspaceSessionResolver
 import com.darius.listmanager.network.RetrofitClient
 import com.darius.listmanager.sync.SyncService
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 
@@ -162,37 +164,36 @@ class SessionViewModel internal constructor(
         }
     }
 
-    fun updateQuantity(productId: Long, newQuantity: Int) {
-        viewModelScope.launch {
-            currentSessionId?.let { sessionId ->
-                sessionRepository.setItemQuantity(sessionId, productId, newQuantity)
-            }
-        }
+    /** Lowering stops at 1. Removing is a separate button, which can be undone. */
+    fun changeQuantity(item: SessionItemWithProduct, by: Int) = edit("Nu am putut schimba cantitatea.") {
+        sessionRepository.changeItemQuantity(item.sessionId, item.productId, by, atLeast = 1)
     }
 
-    fun deleteItem(item: SessionItemWithProduct) {
-        viewModelScope.launch { sessionRepository.deleteItem(item.id) }
+    fun deleteItem(item: SessionItemWithProduct) = edit("Nu am putut șterge produsul.") {
+        sessionRepository.deleteItem(item.sessionId, item.productId)
     }
 
     /** Puts a deleted product back, as a new add on top of whatever the list holds now. */
-    fun undoDelete(item: SessionItemWithProduct) {
-        viewModelScope.launch {
-            try {
-                sessionRepository.addOrIncrementItem(item.sessionId, item.productId, item.quantity)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("SessionViewModel", "Error undoing a delete", e)
-                _uiState.value = _uiState.value.copy(message = "Nu am putut pune produsul înapoi.")
-            }
-        }
+    fun undoDelete(item: SessionItemWithProduct) = edit("Nu am putut pune produsul înapoi.") {
+        sessionRepository.addOrIncrementItem(item.sessionId, item.productId, item.quantity)
     }
 
     fun clearSession() {
-        viewModelScope.launch {
-            currentSessionId?.let { sessionId ->
-                sessionRepository.clearSession(sessionId)
-                _uiState.value = _uiState.value.copy(message = "Listă golită")
+        // Read now, so a list opened during the wait is not the one emptied.
+        val sessionId = currentSessionId ?: return
+        edit("Nu am putut goli lista.") {
+            sessionRepository.clearSession(sessionId)
+            _uiState.value = _uiState.value.copy(message = "Listă golită")
+        }
+    }
+
+    private fun edit(failure: String, block: suspend () -> Unit) {
+        viewModelScope.launchEdit {
+            try {
+                block()
+            } catch (e: Exception) {
+                Log.e("SessionViewModel", "An edit was not saved", e)
+                _uiState.value = _uiState.value.copy(message = failure)
             }
         }
     }
@@ -266,6 +267,16 @@ class SessionViewModel internal constructor(
                 return@launch
             }
 
+            if (pdfs.isEmpty()) {
+                // The checked list was emptied or got its server id meanwhile. Nothing was ordered.
+                _uiState.value = _uiState.value.copy(
+                    isGeneratingPdfs = false,
+                    message = "Lista s-a schimbat între timp. Verifică din nou înainte de PDF.",
+                )
+                refresh()
+                return@launch
+            }
+
             Log.d("SessionViewModel", "Generated ${pdfs.size} PDFs")
             pdfs.forEach { (distributor, file) ->
                 Log.d("SessionViewModel", "  - $distributor: ${file.absolutePath}")
@@ -281,7 +292,7 @@ class SessionViewModel internal constructor(
                 // team session for every member. Completing retires it;
                 // the re-resolve below then creates a fresh session for
                 // the whole workspace.
-                sessionRepository.completeSessionWriteThrough(sessionId)
+                withContext(NonCancellable) { sessionRepository.completeSessionWriteThrough(sessionId) }
                 refresh()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

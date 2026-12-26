@@ -113,7 +113,7 @@ fun SessionScreen(
     ) { padding ->
         SessionContent(
             state = uiState,
-            onQuantityChange = { item, quantity -> viewModel.updateQuantity(item.productId, quantity) },
+            onQuantityStep = viewModel::changeQuantity,
             onDelete = ::deleteWithUndo,
             onRetry = viewModel::refresh,
             onRecord = onBack,
@@ -173,7 +173,7 @@ internal fun sessionSubtitle(state: SessionUiState): String {
 @Composable
 internal fun SessionContent(
     state: SessionUiState,
-    onQuantityChange: (SessionItemWithProduct, Int) -> Unit,
+    onQuantityStep: (SessionItemWithProduct, Int) -> Unit,
     onDelete: (SessionItemWithProduct) -> Unit,
     onRetry: () -> Unit,
     onRecord: () -> Unit,
@@ -224,7 +224,7 @@ internal fun SessionContent(
                     items(rows, key = { it.id }, contentType = { "item" }) { item ->
                         SessionItemRow(
                             item = item,
-                            onQuantityChange = { onQuantityChange(item, it) },
+                            onQuantityStep = { onQuantityStep(item, it) },
                             onDelete = { onDelete(item) },
                             modifier = Modifier
                                 .animateItem(

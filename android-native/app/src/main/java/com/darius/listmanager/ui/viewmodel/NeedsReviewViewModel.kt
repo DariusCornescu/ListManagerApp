@@ -84,7 +84,7 @@ class NeedsReviewViewModel(application: Application) : AndroidViewModel(applicat
         val candidates = _uiState.value.items.firstOrNull { it.id == reviewId }?.candidates.orEmpty()
         val position = candidates.indexOfFirst { it.product.id == productId }
         val alias = candidates.getOrNull(position)?.let { AliasPhrase.of(spokenText, it.product) }
-        viewModelScope.launch {
+        viewModelScope.launchEdit {
             try {
                 val workspaceManager = com.darius.listmanager.data.workspace.WorkspaceManager.getInstance(getApplication())
                 val session = sessionRepository.getOrCreateActiveSession(

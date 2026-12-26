@@ -450,7 +450,7 @@ class SessionRepositoryWriteThroughTest {
         itemDao.rows.add(SessionItemEntity(id = 42, sessionId = 10, productId = 7, quantity = 1, version = 2))
         api.deleteResult = { throw IOException("no network") }
 
-        repo.deleteItem(42)
+        repo.deleteItem(10, 7)
 
         assertTrue(itemDao.rows.isEmpty()) // local delete happened first
         assertEquals(1, pendingDao.inserted.size)
@@ -466,7 +466,7 @@ class SessionRepositoryWriteThroughTest {
         // SESSION is a local offline fallback (negative id).
         itemDao.rows.add(SessionItemEntity(id = 42, sessionId = -1, productId = 7, quantity = 1))
 
-        repo.deleteItem(42)
+        repo.deleteItem(-1, 7)
 
         assertTrue(itemDao.rows.isEmpty()) // local delete still happened
         assertTrue(api.deleteCalls.isEmpty())
@@ -476,7 +476,7 @@ class SessionRepositoryWriteThroughTest {
 
     @Test
     fun `deleteItem on an unknown row deletes locally with no api call and no queue`() = runBlocking {
-        repo.deleteItem(42)
+        repo.deleteItem(10, 7)
 
         assertTrue(api.deleteCalls.isEmpty())
         assertTrue(pendingDao.inserted.isEmpty())

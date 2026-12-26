@@ -80,8 +80,7 @@ class SessionUndoOfflineTest {
 
     @Test fun undoingAnAdd_afterTheProductWasDeleted_changesNothing() = runBlocking {
         repository.addOrIncrementItem(10, 7, 2)
-        val item = database.sessionItemDao().getItem(10, 7)!!
-        repository.deleteItem(item.id)
+        repository.deleteItem(10, 7)
         val before = queuedKinds()
 
         UndoAddUseCase(repository).execute(10, 7, 2)
@@ -91,8 +90,7 @@ class SessionUndoOfflineTest {
 
     @Test fun undoingADelete_putsTheQuantityBack() = runBlocking {
         repository.addOrIncrementItem(10, 7, 3)
-        val item = database.sessionItemDao().getItem(10, 7)!!
-        repository.deleteItem(item.id)
+        repository.deleteItem(10, 7)
         assertNull(database.sessionItemDao().getItem(10, 7))
 
         repository.addOrIncrementItem(10, 7, 3)

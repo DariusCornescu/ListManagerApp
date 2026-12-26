@@ -15,7 +15,7 @@ class PendingOperationRepository(
 
     private fun accountScope(): Long = currentUserId() ?: GUEST_ACCOUNT_ID
 
-    suspend fun getUnfinished() = dao.getUnfinishedForUser(accountScope())
+    suspend fun getUnfinished(userId: Long = accountScope()) = dao.getUnfinishedForUser(userId)
 
     suspend fun markAsWaiting(id: Long) {
         val operation = dao.getById(id) ?: error("Missing queued operation")
