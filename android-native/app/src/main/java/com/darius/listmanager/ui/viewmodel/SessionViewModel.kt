@@ -68,7 +68,7 @@ class SessionViewModel internal constructor(
         needsReviewDao = database.needsReviewDao(),
         unknownDao = database.unknownDao(),
         pendingOperationDao = database.pendingOperationDao(),
-        syncPendingOperations = syncService::syncPendingOperations,
+        syncPendingOperations = { syncService.syncPendingOperations(skipBackoff = true) },
         resolveWorkspace = resolveWorkspace,
     )
 
@@ -145,7 +145,7 @@ class SessionViewModel internal constructor(
                         val saved = savedSessionId?.let { launch { showSavedItems(it) } }
                         val accessLost = resolveWorkspace(workspace) is
                             WorkspaceSessionResolver.ResolveResult.AccessLost
-                        // Shown until here, because this waits for an edit that is being sent.
+                        // Shown until here, because this waits for whoever is changing the lists.
                         val current = if (accessLost) null
                             else sessionRepository.getOrCreateActiveSession(workspace.teamIdOrNull)
                         saved?.cancel()

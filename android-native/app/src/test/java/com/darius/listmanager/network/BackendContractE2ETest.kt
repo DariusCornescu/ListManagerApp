@@ -1,6 +1,7 @@
 package com.darius.listmanager.network
 
 import androidx.room.Room
+import com.darius.listmanager.repository.sending
 import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.repository.PendingOperationRepository
 import com.darius.listmanager.data.repository.ProductRepository
@@ -261,58 +262,52 @@ class BackendContractE2ETest {
     }
 
     @Test
-    fun session_addUpdateConflictAndComplete_throughTheWriteThroughRepository() = runBlocking {
+    fun session_addUpdateConflictAndComplete_throughTheOutbox() = runBlocking {
         val account = signUpAndIn()
         val sessionId = resolveSession(account)
         val milkId = resolveMilk()
-        val outbox = pendingOps(account)
-        val sessions = SessionRepository(
-            sessionDao = database.sessionDao(),
-            sessionItemDao = database.sessionItemDao(),
-            api = account.api,
-            pendingOps = outbox,
-            transaction = SessionTransaction.room(database),
-            currentUserId = { account.user.id },
-        )
+        val queue = pendingOps(account)
 
-        // Add two, as dictated. Write-through leaves nothing waiting in the outbox.
-        sessions.addOrIncrementItem(sessionId, milkId, SpokenQuantity.from("două lapte"))
-        assertTrue("add left work queued: ${outbox.getUnfinished()}", outbox.getUnfinished().isEmpty())
-        val added = account.api.getSessionItems(sessionId).body()!!.single { it.product_id == milkId }
-        assertEquals(2, added.quantity)
-        assertEquals(added.version, database.sessionItemDao().getItem(sessionId, milkId)!!.version)
+        database.sending(account.api, account.user.id) {
+            // Add two, as dictated. Sending leaves nothing waiting in the queue.
+            send { addOrIncrementItem(sessionId, milkId, SpokenQuantity.from("două lapte")) }
+            assertTrue("add left work queued: ${queue.getUnfinished()}", queue.getUnfinished().isEmpty())
+            val added = account.api.getSessionItems(sessionId).body()!!.single { it.product_id == milkId }
+            assertEquals(2, added.quantity)
+            assertEquals(added.version, database.sessionItemDao().getItem(sessionId, milkId)!!.version)
 
-        // Change it to three: the repository sends the version it holds and stores the new one.
-        sessions.setItemQuantity(sessionId, milkId, 3)
-        assertTrue("update left work queued: ${outbox.getUnfinished()}", outbox.getUnfinished().isEmpty())
-        val updated = account.api.getSessionItems(sessionId).body()!!.single { it.product_id == milkId }
-        assertEquals(3, updated.quantity)
-        assertTrue("version must increase: ${added.version} -> ${updated.version}", updated.version > added.version)
-        assertEquals(updated.version, database.sessionItemDao().getItem(sessionId, milkId)!!.version)
+            // Change it to three: the repository sends the version it holds and stores the new one.
+            send { setItemQuantity(sessionId, milkId, 3) }
+            assertTrue("update left work queued: ${queue.getUnfinished()}", queue.getUnfinished().isEmpty())
+            val updated = account.api.getSessionItems(sessionId).body()!!.single { it.product_id == milkId }
+            assertEquals(3, updated.quantity)
+            assertTrue("version must increase: ${added.version} -> ${updated.version}", updated.version > added.version)
+            assertEquals(updated.version, database.sessionItemDao().getItem(sessionId, milkId)!!.version)
 
-        // A writer still holding the old version is refused with the server's current one.
-        val stale = account.api.updateSessionItem(updated.id, UpdateItemRequest(5, added.version))
-        assertEquals(409, stale.code())
-        val detail = JsonParser.parseString(stale.errorBody()!!.string()).asJsonObject["detail"].asJsonObject
-        assertEquals(updated.version, detail["current_version"].asInt)
-        assertEquals(3, account.api.getSessionItems(sessionId).body()!!.single().quantity)
+            // A writer still holding the old version is refused with the server's current one.
+            val stale = account.api.updateSessionItem(updated.id, UpdateItemRequest(5, added.version))
+            assertEquals(409, stale.code())
+            val detail = JsonParser.parseString(stale.errorBody()!!.string()).asJsonObject["detail"].asJsonObject
+            assertEquals(updated.version, detail["current_version"].asInt)
+            assertEquals(3, account.api.getSessionItems(sessionId).body()!!.single().quantity)
 
-        // Completing groups the list by distributor for the PDFs.
-        sessions.completeSessionWriteThrough(sessionId)
-        assertTrue("complete left work queued: ${outbox.getUnfinished()}", outbox.getUnfinished().isEmpty())
-        val completed = account.api.completeSession(sessionId)
-        assertEquals(200, completed.code())
-        val body = completed.body()!!
-        assertEquals(false, body.session.is_active)
-        assertEquals(1, body.distributor_count)
-        assertEquals("total_items sums quantities", 3, body.total_items)
-        val grouped = body.items_by_distributor.values.single().single()
-        assertEquals(milkId, grouped.product_id)
-        assertEquals(3, grouped.quantity)
-        assertTrue(
-            "Lapte Zuzu is seeded under METRO: ${body.items_by_distributor.keys}",
-            body.items_by_distributor.keys.single().contains("METRO"),
-        )
-        assertEquals(404, account.api.getActiveSession().code())
+            // Completing groups the list by distributor for the PDFs.
+            edits.completeSessionWriteThrough(sessionId)
+            assertTrue("complete left work queued: ${queue.getUnfinished()}", queue.getUnfinished().isEmpty())
+            val completed = account.api.completeSession(sessionId)
+            assertEquals(200, completed.code())
+            val body = completed.body()!!
+            assertEquals(false, body.session.is_active)
+            assertEquals(1, body.distributor_count)
+            assertEquals("total_items sums quantities", 3, body.total_items)
+            val grouped = body.items_by_distributor.values.single().single()
+            assertEquals(milkId, grouped.product_id)
+            assertEquals(3, grouped.quantity)
+            assertTrue(
+                "Lapte Zuzu is seeded under METRO: ${body.items_by_distributor.keys}",
+                body.items_by_distributor.keys.single().contains("METRO"),
+            )
+            assertEquals(404, account.api.getActiveSession().code())
+        }
     }
 }

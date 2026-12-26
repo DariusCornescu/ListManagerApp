@@ -66,7 +66,7 @@ class PendingOperationRepository(
         return dao.insert(operation)
     }
 
-    /** Caller holds SessionWriteCoordinator.mutex; upgrade old JSON before sending. */
+    /** Caller holds the send and write locks; upgrade old JSON before sending. */
     suspend fun prepareForReplay(operation: PendingOperationEntity): PendingOperationEntity {
         val current = dao.getById(operation.id) ?: error("Operation no longer exists")
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -80,9 +80,17 @@ class PendingOperationRepository(
 
     suspend fun markAsCompleted(id: Long) = dao.markAsCompleted(id)
 
-    suspend fun markAsFailed(id: Long, error: String) {
+    /**
+     * Without [backOff] the next try stays when it was. Trying at each edit is the user's doing,
+     * and must not make the background worker wait longer.
+     */
+    suspend fun markAsFailed(id: Long, error: String, backOff: Boolean = true) {
 
         val operation = dao.getById(id) ?: return
+        if (!backOff) {
+            dao.update(operation.copy(status = OperationStatus.FAILED.name, lastError = error))
+            return
+        }
         val retryDelay = when (operation.retryCount) {
             0 -> 60_000L        // 1 minute
             1 -> 300_000L       // 5 minutes

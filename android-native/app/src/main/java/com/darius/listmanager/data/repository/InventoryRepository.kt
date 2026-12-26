@@ -14,7 +14,7 @@ import java.util.UUID
 
 /**
  * Local-first shared inventory (EX-44). Every edit is saved to Room together with its
- * outbox entry, so it survives restarts and is visible at once; the sync worker sends it.
+ * outbox entry, so it survives restarts and is visible at once; the outbox sends it.
  *
  * Rows are addressed by the UUID chosen here, so nothing is rewritten when the server
  * acknowledges an add. Later operations can follow an unacknowledged add safely.
@@ -24,6 +24,7 @@ class InventoryRepository(
     private val currentUserId: () -> Long? = { AuthState.userId.value },
     private val pendingOps: PendingOperationRepository =
         PendingOperationRepository(database.pendingOperationDao(), currentUserId),
+    private val outbox: Outbox = SessionWriteCoordinator.outbox,
 ) {
     private val dao = database.inventoryItemDao()
 
@@ -34,7 +35,7 @@ class InventoryRepository(
     /** The account is read before the wait: someone else may be signed in after it. */
     private suspend fun <T> edit(block: suspend (account: Long) -> T): T {
         val account = editAccountOr(::account)
-        return SessionWriteCoordinator.mutex.withLock { block(account) }
+        return SessionWriteCoordinator.mutex.withLock { block(account) }.also { outbox.requestSend() }
     }
 
     suspend fun insert(

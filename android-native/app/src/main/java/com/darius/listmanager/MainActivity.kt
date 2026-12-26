@@ -32,6 +32,7 @@ import com.darius.listmanager.data.settings.AppSettings
 import com.darius.listmanager.data.settings.usesDarkTheme
 import com.darius.listmanager.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
+import com.darius.listmanager.data.repository.SessionWriteCoordinator
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -152,7 +153,11 @@ class MainActivity : ComponentActivity() {
             webSocketService.collectResyncs {
                 pullMissedState(
                     loggedIn = syncService.isLoggedIn(),
-                    syncNow = { SyncWorker.scheduleImmediateSync(this@MainActivity) },
+                    syncNow = {
+                        // Directly too: the worker may be waiting out an earlier failure.
+                        SessionWriteCoordinator.outbox.requestSend()
+                        SyncWorker.scheduleImmediateSync(this@MainActivity)
+                    },
                     pullSession = ::pullCurrentSession,
                 )
             }

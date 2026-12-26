@@ -6,11 +6,11 @@ import com.darius.listmanager.data.local.entity.DistributorEntity
 import com.darius.listmanager.data.local.entity.ProductEntity
 import com.darius.listmanager.data.local.entity.SessionEntity
 import com.darius.listmanager.data.model.OperationData
+import com.darius.listmanager.data.repository.Outbox
 import com.darius.listmanager.data.repository.PendingOperationRepository
 import com.darius.listmanager.data.repository.SessionRepository
 import com.darius.listmanager.data.repository.SessionTransaction
 import com.darius.listmanager.data.usecase.AddProductUseCase
-import com.darius.listmanager.network.ListManagerApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,8 +34,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.SQLiteMode
-import java.io.IOException
-import java.lang.reflect.Proxy
 
 /** The typed add on a real Room catalog with no connection. */
 @RunWith(RobolectricTestRunner::class)
@@ -47,10 +45,6 @@ class ProductPickerTest {
     private lateinit var repository: SessionRepository
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var sessionId: Long? = 10L
-
-    private val offlineApi = Proxy.newProxyInstance(
-        ListManagerApi::class.java.classLoader, arrayOf(ListManagerApi::class.java)
-    ) { _, _, _ -> throw IOException("No connection") } as ListManagerApi
 
     @Before fun setup() = runBlocking {
         database = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), AppDatabase::class.java)
@@ -64,7 +58,7 @@ class ProductPickerTest {
         database.sessionDao().insert(SessionEntity(id = 10))
         pending = PendingOperationRepository(database.pendingOperationDao())
         repository = SessionRepository(
-            database.sessionDao(), database.sessionItemDao(), offlineApi, pending, SessionTransaction.room(database),
+            database.sessionDao(), database.sessionItemDao(), Outbox.None, pending, SessionTransaction.room(database),
         )
     }
 

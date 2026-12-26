@@ -5,6 +5,43 @@ Newest entries on top.
 
 ---
 
+## 2026-12-26 - Phone: a new edit never waits for the network
+
+**Changed** (`feat/send-edits-separately`)
+- Every edit is saved on the phone together with its queue entry and is done. One sender then sends
+  the queue in order, including what is added while it runs. The write lock is held only while the
+  phone's rows change, never during a request. This applies to the list, Inventar, solving a
+  conflict and the background worker.
+- Pulling the list waits for an edit on its way instead of giving up. If an edit can't be sent, the
+  pull is refused as before and repeated once the queue is empty.
+- Finishing a list waits at most 10 seconds for the server. After that it continues as when offline.
+- A new edit and a reconnect try to send at once. These tries don't lengthen the delay of the
+  background worker.
+- Emptying the list with no connection no longer ends in "De decis": the request never left the
+  phone, so it is safe to repeat. A lost answer still asks the user.
+- A product added offline, removed, added again and then changed no longer loses that last change.
+- Plus, minus and undo made while an add is being sent count on top of what the server answers. The
+  answer can include what a teammate added. Offline edits used to overwrite or delete it.
+- Dictating while the app asks the server for the open list no longer makes two lists, with the
+  product on the one that gets closed. A late answer no longer reopens a finished list.
+
+**Checked**
+- The full Android unit suite, debug and release, and the preview build. The new tests hold a
+  request open while other edits are made. Not run on a phone.
+
+**Known, not changed**
+- The Inventar edit sheet keeps the row's version from when it was opened. Editing the same row
+  again within that moment can still ask for a decision that isn't needed.
+- Choosing the server's version of a conflict also drops a later undo of the same product, but not
+  the add it undid.
+- The list can still be edited on screen while it is being finished. Such an edit is refused by the
+  server and asks for a decision.
+
+**Next**
+- Use this version on one phone in the shop, on a weak signal, before it goes to the others.
+
+---
+
 ## 2026-12-26 - Phone: edits made while another one is being sent
 
 One branch per pull request, each on top of the one before.
@@ -30,10 +67,6 @@ nothing.
 
 **Checked**
 - The full Android unit suite, debug and release, and the preview build. Not run on a phone.
-
-**Next**
-- Send edits separately, so a new edit never waits for the network. It changes the order in which
-  edits are sent, so it starts after this version has been used in the shop.
 
 ---
 
