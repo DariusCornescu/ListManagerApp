@@ -171,11 +171,13 @@ match it.
 
 ### EX-38: on-device embeddings on another runtime
 
-**Not run; stays open.** The runtime half is ready: ONNX Runtime 1.24.3 loads through JNI on
-the S25 and passes the 16 KB check (see `M0-ONE-TRUNK.md`). A benchmark delta also needs a
-`model.onnx`, which is not packaged, plus a real corpus to grade it, because the synthetic
-one has no notion of meaning. Weigh it against the size cost: the B2 spec estimates a 90 to
-120 MB app, and alias learning from review picks is much cheaper to try first.
+**Not run, and removed from the app in December 2026.** The runtime worked: ONNX Runtime
+1.24.3 loaded through JNI on the S25 and passed the 16 KB check (see `M0-ONE-TRUNK.md`). No
+model was ever packaged, so it only made the app larger. The history has it if a model earns
+its place. A benchmark delta also needs a `model.onnx` and a real corpus to grade it, because
+the synthetic one has no notion of meaning. Weigh it against the size cost: the B2 spec
+estimates a 90 to 120 MB app, and alias learning from review picks is much cheaper to try
+first.
 
 ### EX-41: alternative speech-to-text
 
@@ -265,3 +267,28 @@ dictation. Before any change, with 3,196 products in December 2026:
 | Inventory line, a size no such product has (293) | 216 | | | | 77 |
 
 Of 80 phrases with two or three products joined by "și", 44 were cut into the right number.
+
+After the December 2026 changes (`AutoAddPolicy`, phrase cutting, decimal commas):
+
+| Phrases | Right | Asked | Guess | Lost | Wrong |
+| --- | --- | --- | --- | --- | --- |
+| Name and size as written (300) | 177 | 113 | 4 | 6 | 0 |
+| The same with misheard letters (300) | 73 | 160 | 4 | 62 | 1 |
+| A size no such product has (293) | 291 | | | | 2 |
+| A product the catalog lacks (183) | 166 | | | | 17 |
+| Inventory line, name and size (300) | 177 | | 4 | 119 | 0 |
+| Inventory line, a size no such product has (293) | 291 | | | | 2 |
+
+72 of the 80 joined phrases are cut right, and 207 of their 214 products are found.
+
+- The two wrong sizes are not mistakes: the names have "8 CM" and "5*60" where the phrase has
+  "8cm" and "5x60", and the benchmark compares them as text.
+- Most of the 17 products the catalog lacks have a sibling with every spoken word, such as
+  another length. Nothing in the phrase tells them apart.
+- An inventory line counted as lost keeps the spoken words, to be linked by hand.
+
+**Tried and not kept:** finding products without the catalog search (FTS). Ranking the whole
+catalog instead gave the same accuracy: of the 300 misheard phrases it found one more product and
+lost another. For phrases with several products it took 142 ms instead of 52 ms on a desktop JVM.
+The 52 ms version ranks only products that share a word with the phrase, and was dropped too: it
+no longer finds a product when every word is badly misheard (`ResolveSpokenProductWordIndexTest`).
