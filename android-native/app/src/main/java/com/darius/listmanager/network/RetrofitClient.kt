@@ -33,6 +33,17 @@ object RetrofitClient {
     @Volatile
     var onUnauthorized: (() -> Unit)? = null
 
+    /** Set while a password change replaces this device's tokens; see [PasswordChange]. */
+    @Volatile
+    var loginHeld = false
+
+    /** Ends the login on this device as an unrecoverable 401 does. */
+    fun endLogin() {
+        // Clear the in-memory token so subsequent requests are unauthenticated (no retry loop).
+        authToken = null
+        onUnauthorized?.invoke()
+    }
+
     /** Bodies carry passwords, tokens and dictated text, so they are never logged. */
     internal fun httpLogLevel(debug: Boolean): HttpLoggingInterceptor.Level =
         if (debug) HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE
@@ -112,9 +123,7 @@ object RetrofitClient {
 
         // Only for the login still in use: a late 401 must not end the next account's.
         if (response.code == 401 && request.header("Authorization") == "Bearer $authToken") {
-            // Clear the in-memory token so subsequent requests are unauthenticated (no retry loop).
-            authToken = null
-            onUnauthorized?.invoke()
+            endLogin()
         }
         response
     }
@@ -123,7 +132,7 @@ object RetrofitClient {
         .addInterceptor(loggingInterceptor)
         .addInterceptor(authInterceptor)
         .addInterceptor(unauthorizedInterceptor)
-        .authenticator(TokenRefreshAuthenticator(liveTokenStore, ::requestRefresh))
+        .authenticator(TokenRefreshAuthenticator(liveTokenStore, { loginHeld }, ::requestRefresh))
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)

@@ -133,7 +133,7 @@ class BackendContractE2ETest {
         }
         val client = bareClient().newBuilder()
             .addInterceptor(bearer)
-            .authenticator(TokenRefreshAuthenticator(store, ::requestRefresh))
+            .authenticator(TokenRefreshAuthenticator(store, refresh = ::requestRefresh))
             .build()
         return retrofit(client).create(ListManagerApi::class.java)
     }
