@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
         ProductEmbeddingEntity::class,
         InventoryItemEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -46,15 +46,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
-                val instance = Room.databaseBuilder(
-                    context.applicationContext,
-                    AppDatabase::class.java,
-                    "list_manager_db"
-                )
-                    .addMigrations(MIGRATION_7_8)
-                    .addMigrations(MIGRATION_8_9)
-                    .addMigrations(MIGRATION_9_10)
-                    .fallbackToDestructiveMigration()
+                val instance = builder(context.applicationContext, "list_manager_db")
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)
@@ -71,6 +63,16 @@ abstract class AppDatabase : RoomDatabase() {
                 instance
             }
         }
+
+        /**
+         * Only the development versions before 7 may be recreated. Any other version this
+         * build can't open, such as one written by a newer build, fails instead of silently
+         * deleting unsent work.
+         */
+        internal fun builder(context: Context, name: String): RoomDatabase.Builder<AppDatabase> =
+            Room.databaseBuilder(context, AppDatabase::class.java, name)
+                .addMigrations(*MIGRATIONS)
+                .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2, 3, 4, 5, 6)
 
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -108,5 +110,47 @@ abstract class AppDatabase : RoomDatabase() {
                 )
             }
         }
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Only the search index changes tokenizer. It holds no data of its own, so it
+                // is dropped and rebuilt from the products table.
+                listOf("BEFORE_UPDATE", "BEFORE_DELETE", "AFTER_UPDATE", "AFTER_INSERT").forEach {
+                    db.execSQL("DROP TRIGGER IF EXISTS room_fts_content_sync_products_fts_$it")
+                }
+                db.execSQL("DROP TABLE IF EXISTS `products_fts`")
+                db.execSQL(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS `products_fts` USING FTS4(" +
+                        "`name` TEXT NOT NULL, `aliases` TEXT NOT NULL, " +
+                        "tokenize=unicode61, content=`products`)"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_products_fts_BEFORE_UPDATE " +
+                        "BEFORE UPDATE ON `products` BEGIN " +
+                        "DELETE FROM `products_fts` WHERE `docid`=OLD.`rowid`; END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_products_fts_BEFORE_DELETE " +
+                        "BEFORE DELETE ON `products` BEGIN " +
+                        "DELETE FROM `products_fts` WHERE `docid`=OLD.`rowid`; END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_products_fts_AFTER_UPDATE " +
+                        "AFTER UPDATE ON `products` BEGIN " +
+                        "INSERT INTO `products_fts`(`docid`, `name`, `aliases`) " +
+                        "VALUES (NEW.`rowid`, NEW.`name`, NEW.`aliases`); END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_products_fts_AFTER_INSERT " +
+                        "AFTER INSERT ON `products` BEGIN " +
+                        "INSERT INTO `products_fts`(`docid`, `name`, `aliases`) " +
+                        "VALUES (NEW.`rowid`, NEW.`name`, NEW.`aliases`); END"
+                )
+                db.execSQL("INSERT INTO `products_fts`(`products_fts`) VALUES('rebuild')")
+            }
+        }
+
+        // Declared after the migrations: a companion initializes its properties in order.
+        val MIGRATIONS = arrayOf(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
     }
 }

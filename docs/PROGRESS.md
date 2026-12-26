@@ -5,6 +5,162 @@ Newest entries on top.
 
 ---
 
+## 2026-12-26 - Matching: ask instead of adding the wrong product
+
+One branch per pull request, each on top of the one before.
+
+**Changed**
+- `test/pipeline-accuracy-gate`: `PipelineAccuracyTest` grades dictation from the phrase to the
+  list and to the inventory. `LocalCatalogPipelineTest` does it on a real catalog kept out of git.
+- `fix/ask-instead-of-guessing`:
+  - A product is added without asking only when it has every size, unit, number and word that was
+    said, and no other product has them too (`AutoAddPolicy`). Inventory rows link by the same rule.
+  - "și" no longer sticks to the next product, "pâine 2 și lapte 3" counts right, "3l" is no
+    product of its own, words after "de" stay with their product, and an alias like "surub" no
+    longer cuts longer names. Products with every spoken word are offered first.
+  - Aliases split at `|` too, "3,5" equals "3.5", and a live update without aliases no longer
+    stores the alias "null".
+- `feat/typed-search-words`: typed search finds words in any order, closest name first.
+- `chore/remove-onnx`: the ONNX runtime is gone. No model was ever packaged with it. The preview
+  APK went from 145.0 MB to 22.7 MB. The `product_embeddings` table stays, so there is no migration.
+
+**Measured** on the 3,196 products of the shop, with phrases made from their names. It compares
+versions and is not the accuracy of real dictation. Details are in `docs/VOICE-BENCHMARK.md`.
+- A size that does not exist: wrong additions went from 132 to 2 of 293, and wrong inventory
+  links from 77 to 2. Those 2 are the right product, with its size
+  written differently, such as "8 CM" for "8cm".
+- An existing product: added right went from 134 to 177 of 300, added wrong from 21 to 0.
+- Two or three products joined by "și": cut right went from 44 to 72 of 80.
+
+**Checked**
+- All branches together: `testDebugUnitTest testReleaseUnitTest assemblePreview
+  compilePreviewAndroidTestKotlin` pass, 1211 tests run, 0 failed, 10 skipped.
+- Not checked: nothing in this round ran on a real phone.
+
+**Production**
+- #83 and the #64 endpoints are live since 2026-12-26, so a new Android build can be sent.
+
+**Next**
+- Try it on a phone in the shop, and record about 100 phrases with the product that was meant.
+- #75 (smaller release build) still has rules for ONNX and must be updated after this.
+
+**Open questions**
+- Whether to pass catalog words to the Android recognizer (`EXTRA_BIASING_STRINGS`, Android 13+).
+
+---
+
+## 2026-12-26 - Lost or mixed data: first round of fixes after the audit
+
+One branch per fix. All are merged.
+
+**Merged**
+- #82: CI keeps the Android jars Robolectric needs and retries their download. Only the full
+  Android job saves the shared Gradle cache, because a smaller job was saving an incomplete one.
+- #83: `GET /api/session/active` without `team_id` returns only the caller's own list.
+- #84: the phone never stores a team's list as Personal, and moves back one stored that way.
+- #85: the account is known as soon as login succeeds, so new work is not saved as a guest's.
+- #86: changing the password keeps the login on that phone.
+- #87: an older build no longer empties the database of a newer one. It closes at startup until the
+  newer build is installed again.
+
+**Checked**
+- #84 to #87 merged together: `testDebugUnitTest testReleaseUnitTest`, 1163 run, 0 failed, 8 skipped.
+- #83: 577 backend tests pass; the 13 that need PostgreSQL run in CI.
+- Not checked: nothing in this round ran on a real phone.
+
+**Next**
+- Check that #83 is live. On 2026-12-26 production still ran a version without the #64 endpoints,
+  although GitHub reports a successful deploy of them on 2026-12-24.
+- Send a new Android build only after #83 is live. Against the old server, #84 can close an older
+  personal list that a team's list was hiding.
+
+**Open questions**
+- What to do with work already saved under the guest account.
+
+---
+
+## 2026-12-26 - Flutter client removed (EX-43)
+
+The Flutter client is not needed for now, so Android is the only client.
+
+**Changed**
+- Deleted `flutter_ui/`, its CI job, its test report parser and its documentation.
+- The last version is in commit `2f11940`. To bring it back:
+  `git checkout 2f11940 -- flutter_ui`, then restore the CI job from the same commit.
+- The backend is unchanged. It still labels old Flutter sign-ins in the admin activity list.
+
+**Decided**
+- On Android 8 to 10, PDFs are deleted with the app. Accepted, so no storage permission.
+
+**Next**
+- Nothing else calls `GET /api/session/active` without a `team_id` to get a team's list, so it can
+  return only the personal list. That stops Personal from opening the team's list on Android.
+- Back up the production database before the next backend merge: it will probably deploy #64 and
+  its migration too.
+
+---
+
+## 2026-12-24 - Mobile app round: voice, live updates, search and release build (EX-178 to EX-194)
+
+One branch per topic. All are merged except #75.
+
+**Merged**
+- #63: pre-PDF check, data-loss fixes and offline team lists (EX-174 to EX-177).
+- #64: server side of match counters and alias suggestions, with their admin sections (EX-180,
+  EX-181).
+- #65: PDF layout (EX-189).
+- #67: add a product by typing its name (EX-188).
+- #68: every live update arrives, and the phone catches up after a gap. The list stays usable
+  while it refreshes, and edits no longer wait for a refresh (EX-193).
+- #69: counts said before sizes, and inventory matching off the main thread (EX-182).
+- #70: the microphone stops with its screen. Recognizer errors are retried five times, with
+  growing waits, then shown (EX-178).
+- #71: catalog search ignores Romanian diacritics. Room goes from version 10 to 11;
+  the upgrade rebuilds only the search index.
+- #73: the phone reports match counters and suggests aliases from review picks (EX-180, EX-181).
+- #74: `minSdk` from 34 to 26 (EX-194).
+- #79: crash recovery deletes the local database only when SQLite is corrupt. After any other error
+  it keeps the data and tries again on the next start.
+
+**In review**
+- #75: try its APK on a phone before merging. R8 shrinks the release build, 138.5 MB to 126.8 MB.
+  `android-native/tools/check_release_shrink.py` checks the finished APK (EX-194).
+
+**Checked**
+- #67 to #75 merged together, before their merge: `testDebugUnitTest testReleaseUnitTest
+  lintPreview compilePreviewAndroidTestKotlin assemblePreview assembleRelease` pass, with 1135
+  tests run, 0 failed, 10 skipped. The APK check finds no problems.
+- The Room upgrade also ran on CI's API 34 emulator.
+- Not checked: nothing in this round ran on a real phone. The shrunk APK was never started.
+
+**Next**
+- Deploy the backend, so that #64 is live. Phones keep their reports until then.
+- Before the next build goes to the team, install its release APK and try login, sync, dictation,
+  PDF sharing and the update prompt. Repeat on a phone older than Android 11.
+- Two-phone check of live updates and team lists (EX-9, EX-28).
+- Send the new build to everyone soon: older versions can still close the team's list (EX-176).
+
+**Good to know when writing tests**
+- `app/src/test` also compiles for release, where `androidx.test` does not exist. Run
+  `testReleaseUnitTest` too, not only the debug variant.
+- Close every database a test opens. Otherwise its finalizer can crash the whole test JVM.
+- `ProductPickerTest.typing_searchesOnlyOnceItPauses` uses real 20 ms pauses and failed once on a
+  busy machine. Give it a test clock if it fails again.
+
+**Open questions**
+- Installing an older build over database version 11 erases the local database, unsent edits
+  included.
+- A CSV import with an `aliases` column overwrites learned aliases. Merge them instead?
+- The admin product form describes aliases as `a|b|c`, but the phone splits them on `,`.
+- One user can have any number of pending alias suggestions.
+- Scoring names and aliases more evenly finds more products, but silently picked a wrong variant in
+  one test. It needs an extra guard and a run on the real catalog.
+- An edit can still wait while other edits are being sent, because sending holds the write lock
+  across its request.
+- Build the release APK and run the check in "Android distribute", before the APK is sent?
+
+---
+
 ## 2026-12-24 - Offline team lists no longer touch the teammates' list (EX-176)
 
 Follow-up on `fix/p1-data-loss-protections`, with `origin/development` (`c2fec65`) merged in.

@@ -112,8 +112,10 @@ class SyncService(
         prefs.edit().putLong(PREF_USER_ID, userId).apply()
     }
 
+    /** Until the server has confirmed the account, the id comes from the token itself. */
     fun getAuthenticatedUserId(): Long? =
-        if (prefs.contains(PREF_USER_ID)) prefs.getLong(PREF_USER_ID, 0L) else null
+        if (prefs.contains(PREF_USER_ID)) prefs.getLong(PREF_USER_ID, 0L)
+        else AccessToken.userId(getAuthToken())
 
     fun clearAuthenticatedUserId() {
         prefs.edit().remove(PREF_USER_ID).apply()

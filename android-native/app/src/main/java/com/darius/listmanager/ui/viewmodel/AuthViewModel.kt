@@ -5,8 +5,10 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.darius.listmanager.data.repository.AuthState
+import com.darius.listmanager.data.websocket.WebSocketService
 import com.darius.listmanager.data.workspace.WorkspaceManager
-import com.darius.listmanager.network.LoginRequest
+import com.darius.listmanager.network.DeviceLogin
+import com.darius.listmanager.network.PasswordChange
 import com.darius.listmanager.network.RefreshTokenRequest
 import com.darius.listmanager.network.RetrofitClient
 import com.darius.listmanager.network.UpdateUserRequest
@@ -67,6 +69,9 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         private const val TAG = "AuthViewModel"
         private const val PREF_USERNAME = "saved_username"
         private const val PREF_ROLE = "saved_role"
+
+        /** For account requests that must survive leaving the login screen. */
+        private val accountScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     }
 
     init {
@@ -123,7 +128,8 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     
                     Log.d(TAG, "Login successful for: $username")
 
-                    AuthState.setLoggedIn(true, username, userId = null)
+                    // Known before the first screen opens, so nothing is saved as a guest's.
+                    AuthState.setLoggedIn(true, username, syncService.getAuthenticatedUserId())
 
                     _uiState.value = _uiState.value.copy(
                         isLoggedIn = true,
@@ -233,17 +239,22 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * A password change revokes every token, including this device's. Signing straight
-     * back in with the new password keeps the user working here.
-     */
-    private suspend fun signBackIn(username: String, password: String) {
-        val response = RetrofitClient.api.login(LoginRequest(username, password))
-        val tokens = response.body()
-        if (response.isSuccessful && tokens != null) {
-            syncService.saveAuthToken(tokens.access_token)
-            syncService.saveRefreshToken(tokens.refresh_token)
+    /** This device's login while its password changes. */
+    private fun deviceLogin() = object : DeviceLogin {
+        private val socket = WebSocketService.getInstance()
+        private val accountUserId = AuthState.userId.value
+
+        override fun hold(held: Boolean) { RetrofitClient.loginHeld = held }
+        override fun closeSocket() = socket.disconnect()
+        override fun openSocket() { syncService.getAuthToken()?.let(socket::connect) }
+        override fun isStillCurrent() =
+            AuthState.isLoggedIn.value &&
+                (accountUserId == null || AuthState.userId.value == accountUserId)
+        override fun saveTokens(accessToken: String, refreshToken: String?) {
+            syncService.saveAuthToken(accessToken)
+            syncService.saveRefreshToken(refreshToken)
         }
+        override fun end() = RetrofitClient.endLogin()
     }
 
     fun clearError() {
@@ -252,14 +263,18 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     // ===== PROFILE (Task 6) =====
 
-    /** Loads the real account from the server (username/email/role). */
+    /**
+     * Loads the real account from the server (username/email/role). Outlives this ViewModel,
+     * because a successful login navigates away before the answer arrives.
+     */
     fun loadCurrentUser() {
-        viewModelScope.launch {
+        accountScope.launch {
             _uiState.value = _uiState.value.copy(isProfileLoading = true)
             try {
                 val response = RetrofitClient.api.getCurrentUser()
                 if (response.isSuccessful && response.body() != null) {
                     val user = response.body()!!
+                    if (!isCurrentAccount(user.id)) return@launch
                     AuthState.setUserId(user.id)
                     syncService.saveAuthenticatedUserId(user.id)
                     AuthState.setRole(user.role)
@@ -287,15 +302,28 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** False once the user signed out, or someone else signed in, while the answer travelled. */
+    private fun isCurrentAccount(userId: Long): Boolean =
+        AuthState.isLoggedIn.value && (AuthState.userId.value ?: userId) == userId
+
     /** Updates the current account. A blank [newPassword] leaves the password unchanged. */
     fun updateProfile(input: ProfileInput, newPassword: String) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSavingProfile = true, profileMessage = null)
             try {
-                val response = RetrofitClient.api.updateCurrentUser(input.toRequest(newPassword))
+                val request = input.toRequest(newPassword)
+                val response = if (request.password == null) {
+                    RetrofitClient.api.updateCurrentUser(request)
+                } else {
+                    PasswordChange(RetrofitClient.api, deviceLogin()).run(request)
+                }
+                // Signed out meanwhile: nothing may be written back for this account.
+                if (!AuthState.isLoggedIn.value) {
+                    _uiState.value = _uiState.value.copy(isSavingProfile = false)
+                    return@launch
+                }
                 if (response.isSuccessful && response.body() != null) {
                     val user = response.body()!!
-                    if (newPassword.isNotBlank()) signBackIn(user.username, newPassword)
                     AuthState.setRole(user.role)
                     AuthState.setUsername(user.username)
                     saveRole(user.role)

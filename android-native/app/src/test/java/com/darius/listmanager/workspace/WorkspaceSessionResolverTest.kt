@@ -22,6 +22,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -120,14 +121,28 @@ class WorkspaceSessionResolverTest {
         assertEquals(false, database.sessionDao().getById(10)?.isActive)
     }
 
-    private fun api(catalogAvailable: Boolean = true): ListManagerApi {
+    @Test
+    fun aTeamListReturnedForPersonalIsNeverUsedAsPersonal() = runBlocking {
+        val dao = database.sessionDao()
+        // What earlier versions stored: the team's list as this account's own.
+        dao.insert(SessionEntity(id = 10, name = "Team list", isActive = true, accountUserId = 1))
+
+        val result = WorkspaceSessionResolver(database, api(listTeamId = 4), currentUserId = { 1L })
+            .resolve(Workspace.Personal)
+
+        assertEquals(WorkspaceSessionResolver.ResolveResult.Offline, result)
+        assertNull(dao.getActiveSession(accountUserId = 1, teamId = null))
+        assertEquals(10L, dao.getActiveSession(accountUserId = 1, teamId = 4)?.id)
+    }
+
+    private fun api(catalogAvailable: Boolean = true, listTeamId: Long? = null): ListManagerApi {
         val unused = Proxy.newProxyInstance(
             ListManagerApi::class.java.classLoader,
             arrayOf(ListManagerApi::class.java),
         ) { _, method, _ -> error("Unexpected API call: ${method.name}") } as ListManagerApi
         return object : ListManagerApi by unused {
             override suspend fun getActiveSession(teamId: Long?) = Response.success(
-                GlobalSessionDTO(10, "Current Session", true, "2026-09-13", null, 0, 1, null)
+                GlobalSessionDTO(10, "Current Session", true, "2026-09-13", null, 0, 1, listTeamId)
             )
 
             override suspend fun getDistributorsIfChanged(etag: String?): Response<List<DistributorDTO>> =

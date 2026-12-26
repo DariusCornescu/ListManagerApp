@@ -37,16 +37,46 @@ data class DistributorWithProducts(
 )
 
 private val combiningMarks = Regex("\\p{Mn}+")
+private val decimalComma = Regex("(?<=\\d),(?=\\d)")
+private val sizeSeparator = Regex("(?<=\\d)\\s*[x×*]\\s*(?=\\d)")
+private val spaces = Regex("\\s+")
 
-/** Lets "paine" find "Pâine". Building these once per load keeps typing fast on a large catalog. */
+/**
+ * Lets "paine" find "Pâine", and "3.5x35" find "3,5 X 35". Building these once per load keeps
+ * typing fast on a large catalog.
+ */
 internal fun catalogSearchKey(text: String): String =
     combiningMarks.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "").lowercase()
+        .replace(decimalComma, ".")
+        .replace(sizeSeparator, "x")
 
 internal fun productSearchKey(product: ProductEntity): String =
     catalogSearchKey("${product.name} ${product.aliases.orEmpty()}")
 
+internal fun searchWords(query: String): List<String> =
+    catalogSearchKey(query).split(spaces).filter { it.isNotEmpty() }
+
 /**
- * A distributor whose own name matches keeps all its products. Otherwise it keeps only the
+ * How well a product fits the [words] it was found by, lowest first: its name, the start of its name,
+ * every word at the start of a word ("4x40" before "14x40"), anything else.
+ */
+internal fun searchRank(product: ProductEntity, words: List<String>): Int {
+    val name = catalogSearchKey(product.name)
+    val wanted = words.joinToString(" ")
+    return when {
+        name == wanted -> 0
+        name.startsWith(wanted) -> 1
+        words.all { word ->
+            generateSequence(name.indexOf(word)) { name.indexOf(word, it + 1) }.takeWhile { it >= 0 }
+                .any { it == 0 || !name[it - 1].isLetterOrDigit() && name[it - 1] != '.' }
+        } -> 2
+        else -> 3
+    }
+}
+
+/**
+ * Products match when they have every word of the query, in any order: "surub 4x40" finds
+ * "Surub autoforant 4x40". A distributor whose own name matches keeps all its products. Otherwise it keeps only the
  * products that match, and disappears if none do.
  */
 internal fun filterCatalog(
@@ -54,10 +84,14 @@ internal fun filterCatalog(
     query: String,
     productKeys: Map<Long, String>,
 ): List<DistributorWithProducts> {
-    val wanted = catalogSearchKey(query.trim())
-    if (wanted.isEmpty()) return catalog
+    val words = searchWords(query)
+    if (words.isEmpty()) return catalog
+    val wanted = words.joinToString(" ")
     return catalog.mapNotNull { group ->
-        val matching = group.products.filter { productKeys[it.id]?.contains(wanted) == true }
+        val matching = group.products.filter { product ->
+            val key = productKeys[product.id] ?: return@filter false
+            words.all(key::contains)
+        }
         when {
             catalogSearchKey(group.distributor.distributorName).contains(wanted) -> group
             matching.isNotEmpty() -> group.copy(products = matching)

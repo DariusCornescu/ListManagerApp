@@ -7,6 +7,7 @@ import okhttp3.Response
 import okhttp3.logging.HttpLoggingInterceptor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.IOException
 
@@ -83,6 +84,17 @@ class TokenRefreshAuthenticatorTest {
     fun `unavailable server fails like a network error and keeps the login`() {
         val authenticator = TokenRefreshAuthenticator(FakeStore()) { RefreshResult.Unavailable }
         authenticator.authenticate(null, unauthorized())
+    }
+
+    @Test
+    fun `a refusal while the login is held fails like a network error`() {
+        fun assertKept(store: FakeStore, response: Response, answer: RefreshResult) {
+            val authenticator = TokenRefreshAuthenticator(store, loginHeld = { true }) { answer }
+            assertThrows(IOException::class.java) { authenticator.authenticate(null, response) }
+        }
+        assertKept(FakeStore(), unauthorized(), RefreshResult.Rejected)
+        assertKept(FakeStore(refresh = null), unauthorized(), RefreshResult.Rejected)
+        assertKept(FakeStore(), unauthorized(prior = unauthorized()), RefreshResult.Success("a", "b"))
     }
 
     @Test

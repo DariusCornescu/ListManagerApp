@@ -125,6 +125,22 @@ class AddInventoryLinesUseCaseTest {
     }
 
     @Test
+    fun keepsTheSpokenWordsWhenTheShoppingListWouldAsk() = runBlocking {
+        listOf(
+            ProductEntity(3, "Surub 4x40", 1, null),
+            ProductEntity(4, "Vopsea alba SET A", 1, "vopsea alba a"),
+            ProductEntity(5, "Vopsea alba SET B", 1, "vopsea alba b"),
+        ).forEach { database.productDao().insert(it) }
+        val useCase = AddInventoryLinesUseCase(repository)
+
+        val lines = useCase(listOf("surub 4x400 20", "vopsea alba 3", "surub 4x40 20")) {}
+
+        assertEquals(InventoryLine("surub 4x400", null, 20.0, null), lines[0])
+        assertEquals(InventoryLine("vopsea alba", null, 3.0, null), lines[1])
+        assertEquals(InventoryLine("Surub 4x40", 3L, 20.0, null), lines[2])
+    }
+
+    @Test
     fun adoptsTheCatalogNameOnlyForAConfidentMatch() = runBlocking {
         val useCase = AddInventoryLinesUseCase(repository)
         val stored = mutableListOf<InventoryLine>()

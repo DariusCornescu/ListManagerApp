@@ -26,13 +26,11 @@ column and its backfill.
 Linear scope: EX-18 through EX-23. T2 owns the benchmark corpus, matching
 metrics, weight sweeps, and the production voice/ranking pipeline.
 
-- `android-native/app/src/main/java/com/darius/listmanager/data/embedding/`
 - `android-native/app/src/main/java/com/darius/listmanager/data/speech/`
 - `android-native/app/src/main/java/com/darius/listmanager/data/usecase/ResolveSpokenProductUseCase.kt`
 - voice and matching files under `android-native/app/src/main/java/com/darius/listmanager/util/`
-  (`EmbeddingSearch.kt`, `PhraseSegmenter.kt`, `ProductRanker.kt`,
-  `QueryVariants.kt`, `SimilarityEngine.kt`, `SpokenQuantity.kt`, `TextNorm.kt`,
-  and `VectorMath.kt`)
+  (`AutoAddPolicy.kt`, `PhraseSegmenter.kt`, `ProductRanker.kt`,
+  `QueryVariants.kt`, `SimilarityEngine.kt`, `SpokenQuantity.kt`, and `TextNorm.kt`)
 - voice benchmark assets and the corresponding Android tests
 - `backend-fastapi/app/routers/speech.py`
 - `backend-fastapi/app/transcription.py`

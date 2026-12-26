@@ -1,4 +1,6 @@
 # tests/test_sessions.py
+from datetime import datetime
+
 import pytest
 from fastapi import status
 
@@ -22,6 +24,33 @@ class TestSessionManagement:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert "No active session" in response.json()["detail"]
+
+    def test_personal_list_is_not_replaced_by_a_newer_team_list(
+        self, client, auth_headers, db_session, sample_session, team
+    ):
+        """Android asks for the Personal list without team_id"""
+        created = client.post(
+            "/api/session/create", json={"name": "Team list", "team_id": team.id}, headers=auth_headers
+        ).json()
+        # Both can be created within the same second, so the order is set here.
+        sample_session.created_at = datetime(2026, 1, 1)
+        db_session.commit()
+
+        personal = client.get("/api/session/active", headers=auth_headers).json()
+        assert (personal["id"], personal["team_id"]) == (sample_session.id, None)
+
+        of_team = client.get(f"/api/session/active?team_id={team.id}", headers=auth_headers).json()
+        assert of_team["id"] == created["id"]
+
+    def test_team_list_does_not_stand_in_for_a_missing_personal_one(self, client, auth_headers, team):
+        """404 makes the app create a personal list instead of opening the team's"""
+        client.post(
+            "/api/session/create", json={"name": "Team list", "team_id": team.id}, headers=auth_headers
+        )
+
+        response = client.get("/api/session/active", headers=auth_headers)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_create_new_session(self, client, auth_headers):
         """Test creating a new session with authentication"""

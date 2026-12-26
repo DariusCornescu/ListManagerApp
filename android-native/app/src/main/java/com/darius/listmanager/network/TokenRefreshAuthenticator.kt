@@ -29,9 +29,11 @@ sealed interface RefreshResult {
  * A rejected refresh returns null, so the 401 reaches the caller and the app logs out.
  * An unavailable server throws [IOException] instead: the request fails like any network
  * error and queued work stays queued, rather than a dead zone in the shop ending the login.
+ * The same goes for every refusal while [loginHeld], when this device is replacing its tokens.
  */
 class TokenRefreshAuthenticator(
     private val store: AuthTokenStore,
+    private val loginHeld: () -> Boolean = { false },
     private val refresh: (String) -> RefreshResult,
 ) : Authenticator {
 
@@ -39,7 +41,7 @@ class TokenRefreshAuthenticator(
 
     override fun authenticate(route: Route?, response: Response): Request? {
         val sentHeader = response.request.header(AUTHORIZATION) ?: return null
-        if (response.priorResponse != null) return null
+        if (response.priorResponse != null) return refused()
 
         synchronized(lock) {
             // Another request may have refreshed while this one waited for the lock.
@@ -49,7 +51,7 @@ class TokenRefreshAuthenticator(
                 return retryWith(response, current)
             }
 
-            val refreshToken = store.refreshToken() ?: return null
+            val refreshToken = store.refreshToken() ?: return refused()
             return when (val result = refresh(refreshToken)) {
                 is RefreshResult.Success -> {
                     // Signed out, or someone else signed in, while this was on the wire.
@@ -57,11 +59,14 @@ class TokenRefreshAuthenticator(
                     store.saveTokens(result.accessToken, result.refreshToken)
                     retryWith(response, result.accessToken)
                 }
-                RefreshResult.Rejected -> null
+                RefreshResult.Rejected -> refused()
                 RefreshResult.Unavailable -> throw IOException("Could not refresh the session")
             }
         }
     }
+
+    private fun refused(): Request? =
+        if (loginHeld()) throw IOException("The login is being replaced") else null
 
     private fun retryWith(response: Response, accessToken: String): Request =
         response.request.newBuilder().header(AUTHORIZATION, bearer(accessToken)).build()

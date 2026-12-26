@@ -178,11 +178,6 @@ dependencies {
     implementation("androidx.room:room-ktx:2.8.1")
     ksp("androidx.room:room-compiler:2.8.1")
 
-    // On-device sentence embeddings (ONNX Runtime + HF tokenizer)
-    implementation("io.gitlab.shubham0204:sentence-embeddings:v6")
-    // v6 still declares 1.17.0; this release supplies 16 KB-aligned JNI libraries.
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.24.3")
-
     // In-app update prompt from Firebase App Distribution. Only release builds, which go to the
     // phones through Firebase, get the full SDK; elsewhere the API does nothing. Not for Play.
     implementation("com.google.firebase:firebase-appdistribution-api:16.0.0-beta21")

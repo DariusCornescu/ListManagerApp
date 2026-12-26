@@ -20,7 +20,7 @@ class TextNormDimensionTest {
     @Test
     fun peBetweenTwoNumbersIsASize() {
         assertEquals("26x175", TextNorm.normalize("26 pe 175"))
-        assertEquals("cui 3,5x35", TextNorm.normalize("cui 3,5 pe 35"))
+        assertEquals("cui 3.5x35", TextNorm.normalize("cui 3,5 pe 35"))
         assertEquals("cutie 4x5x6", TextNorm.normalize("cutie 4 pe 5 pe 6"))
     }
 

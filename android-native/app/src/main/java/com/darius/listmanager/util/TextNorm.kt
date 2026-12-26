@@ -12,10 +12,26 @@ object TextNorm {
     private val SPACED_DIMENSION = Regex("(\\d{1,3})\\s+(\\d{2,4})(?=\\s|$)")
     private val NUMBER = Regex("\\d+\\.?\\d*")
     private val DIMENSION = Regex("\\d+\\.?\\d*x\\d+\\.?\\d*(?:x\\d+\\.?\\d*)?")
+    // Also with spaces or a slash, which names use and dictation may return.
+    private val EXACT_SIZE = Regex("\\d+(?:\\.\\d+)?(?:\\s*[x/]\\s*\\d+(?:\\.\\d+)?)+")
+    private val UNITS = mapOf(
+        "ml" to ("ml" to 1), "cl" to ("ml" to 10), "l" to ("ml" to 1000),
+        "litru" to ("ml" to 1000), "litri" to ("ml" to 1000),
+        "g" to ("g" to 1), "gr" to ("g" to 1), "grame" to ("g" to 1),
+        "kg" to ("g" to 1000), "kilogram" to ("g" to 1000), "kilograme" to ("g" to 1000),
+        "mm" to ("mm" to 1), "cm" to ("mm" to 10), "m" to ("mm" to 1000),
+        "w" to ("w" to 1), "v" to ("v" to 1),
+    )
+    // Not after a letter: the "7" of "h7 m" is no length.
+    private val MEASURE = Regex(
+        "(?<![a-z\\d.])(\\d+(?:\\.\\d+)?)\\s*(${UNITS.keys.sortedByDescending { it.length }.joinToString("|")})(?![a-z\\d])",
+    )
     private val DECIMAL_COMMA = Regex("(?<=\\d),(?=\\d)")
 
     fun normalize(text: String): String {
         return text
+            // One way to write a decimal: names have "3,5X35" and dictation gives "3.5x35".
+            .replace(DECIMAL_COMMA, ".")
             .lowercase(Locale.getDefault())
             .removeDiacritics()
             .normalizeDimensionSeparators()
@@ -76,12 +92,51 @@ object TextNorm {
      * three parts also gives its first two, so "10.5x5.2" finds "10.5x5.2x2.1".
      */
     fun sizes(normalized: String): Set<String> =
-        DIMENSION.findAll(normalized.replace(DECIMAL_COMMA, "."))
+        DIMENSION.findAll(normalized)
             .flatMap { match ->
                 val parts = match.value.split('x').map { it.replace(".", "") }
                 listOfNotNull(parts.joinToString("x"), parts.take(2).joinToString("x").takeIf { parts.size > 2 })
             }
             .toSet()
+
+    /**
+     * The sizes in a normalized text with their decimals, every number written one way:
+     * "3,50 X 35" and "3.5/35" both give "3.5x35". A size with three parts also gives each
+     * two neighbouring parts.
+     */
+    internal fun exactSizes(normalized: String): Set<String> =
+        EXACT_SIZE.findAll(normalized)
+            .flatMap { match ->
+                val parts = NUMBER.findAll(match.value).map { canonicalNumber(it.value) }.toList()
+                parts.windowed(2) { it.joinToString("x") } + parts.joinToString("x")
+            }
+            .toSet()
+
+    /** Every number in a normalized text, those of its sizes included, written one way. */
+    internal fun exactNumbers(normalized: String): Set<String> =
+        NUMBER.findAll(normalized).map { canonicalNumber(it.value) }.toSet()
+
+    /** An amount in the smallest unit of its kind, so "0.5l" is "500ml". */
+    internal data class Measure(val number: String, val amount: String)
+
+    /** Every number of a normalized text that has a unit: "5 kg" and "5kg" give 5000 grams. */
+    internal fun measures(normalized: String): Set<Measure> =
+        MEASURE.findAll(normalized).map { match ->
+            val (number, unit) = match.destructured
+            val (kind, factor) = UNITS.getValue(unit)
+            val amount = number.toBigDecimal().multiply(factor.toBigDecimal())
+            Measure(canonicalNumber(number), amount.stripTrailingZeros().toPlainString() + kind)
+        }.toSet()
+
+    /** The numbers of a normalized text that no unit follows. */
+    internal fun plainNumbers(normalized: String): Set<String> = exactNumbers(normalized.replace(MEASURE, " "))
+
+    /** "5 kg" as one word, "5kg". */
+    internal fun joinUnits(normalized: String): String = normalized.replace(MEASURE, "$1$2")
+
+    /** "3.50" and "3.5" are the same number, "35" is not. */
+    private fun canonicalNumber(number: String): String =
+        number.trimEnd('.').toBigDecimal().stripTrailingZeros().toPlainString()
 
     fun tokenize(text: String): List<String> {
         return normalize(text)

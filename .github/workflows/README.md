@@ -1,8 +1,8 @@
 # Workflows
 
 The design follows the KlusAI webos pipeline, cut down to what ListManager needs: one backend on
-Render, an Android app sent through Firebase App Distribution, and a Flutter client. How to use it
-day to day (labels, releases, rollback setup) is in [`DEPLOYMENT.md`](../../DEPLOYMENT.md#cicd).
+Render and an Android app sent through Firebase App Distribution. How to use it day to
+day (labels, releases, rollback setup) is in [`DEPLOYMENT.md`](../../DEPLOYMENT.md#cicd).
 
 | File | Name | What it proves or does |
 |---|---|---|
@@ -43,7 +43,7 @@ Rules, from webos:
 
 These are the webos rules ListManager adopts:
 - **A skipped or empty suite is not a pass.** After each test run, `.github/scripts/check_test_report.py`
-  reads the JUnit (or Flutter JSON) results and fails on zero tests, a failure, or a skip not
+  reads the JUnit results and fails on zero tests, a failure, or a skip not
   listed in [`.github/test-skips.txt`](../test-skips.txt). Each line there has to say why. The
   counts go to the run summary.
 - **No committed secrets.** `check_committed_secrets.py` runs on every event. It rejects keystores,

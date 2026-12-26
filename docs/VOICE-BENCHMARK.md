@@ -171,11 +171,13 @@ match it.
 
 ### EX-38: on-device embeddings on another runtime
 
-**Not run; stays open.** The runtime half is ready: ONNX Runtime 1.24.3 loads through JNI on
-the S25 and passes the 16 KB check (see `M0-ONE-TRUNK.md`). A benchmark delta also needs a
-`model.onnx`, which is not packaged, plus a real corpus to grade it, because the synthetic
-one has no notion of meaning. Weigh it against the size cost: the B2 spec estimates a 90 to
-120 MB app, and alias learning from review picks is much cheaper to try first.
+**Not run, and removed from the app in December 2026.** The runtime worked: ONNX Runtime
+1.24.3 loaded through JNI on the S25 and passed the 16 KB check (see `M0-ONE-TRUNK.md`). No
+model was ever packaged, so it only made the app larger. The history has it if a model earns
+its place. A benchmark delta also needs a `model.onnx` and a real corpus to grade it, because
+the synthetic one has no notion of meaning. Weigh it against the size cost: the B2 spec
+estimates a 90 to 120 MB app, and alias learning from review picks is much cheaper to try
+first.
 
 ### EX-41: alternative speech-to-text
 
@@ -218,3 +220,75 @@ It prints `VOICE_SEGMENT_PREFILTER` with how many utterances were cut the same b
 the time each took. Differences are printed with real product names, so keep that output
 local. With the 3,196-product catalog from the S25 in November 2026: 400/400 the same,
 164.6 s for the whole catalog against 10.7 s for the candidates on a desktop JVM.
+
+## From the phrase to the list
+
+The ranker can put the right product first and the list can still end up wrong: the phrase
+may be cut in the wrong place, the catalog search may hide the product, or the app may add
+something without asking when it should ask. `PipelineAccuracyTest` grades that whole path,
+for the shopping list and for the inventory, on invented catalogs:
+
+```powershell
+.\gradlew testDebug --tests "com.darius.listmanager.benchmark.PipelineAccuracyTest"
+```
+
+Each case in `voice-benchmark/pipeline.json` names what was said and the products expected,
+and records in `today` the grade it gets now, from best to worst:
+
+| Grade | Meaning |
+| --- | --- |
+| `right` | Added what was said, asked where only the person can tell, or added nothing for a product the catalog does not have |
+| `asked` | The product is among the suggestions: one tap more than needed |
+| `miscut` | Cut into another number of products than were said |
+| `lost` | A product that was said is neither added nor offered |
+| `wrong` | Something not said, or another quantity of it, was added without asking |
+
+A change that moves a case either way fails until `today` is updated, so its diff shows what
+it did. Do not merge a change that moves a case to `wrong`.
+
+### On the real catalog
+
+`LocalCatalogPipelineTest` makes phrases from the product names in `LISTMANAGER_CATALOG_JSON`
+(the same file as above) and counts how they end. It asserts nothing and is skipped without
+the file. Per-phrase results go to `app/build/pipeline-accuracy/`, which stays local because
+they hold real names. `guess` means another product with all the spoken words was added.
+
+The first two or three words of a name and its size were "said", without supplier codes, so
+these figures compare one version of the app with another. They are not the accuracy of real
+dictation. Before any change, with 3,196 products in December 2026:
+
+| Phrases | Right | Asked | Guess | Lost | Wrong |
+| --- | --- | --- | --- | --- | --- |
+| Name and size as written (300) | 134 | 121 | 9 | 15 | 21 |
+| The same with misheard letters (300) | 74 | 142 | 7 | 66 | 11 |
+| A size no such product has (293) | 161 | | | | 132 |
+| A product the catalog lacks (183) | 136 | | | | 47 |
+| Inventory line, name and size (300) | 144 | | 36 | 116 | 4 |
+| Inventory line, a size no such product has (293) | 216 | | | | 77 |
+
+Of 80 phrases with two or three products joined by "și", 44 were cut into the right number.
+
+After the December 2026 changes (`AutoAddPolicy`, phrase cutting, decimal commas):
+
+| Phrases | Right | Asked | Guess | Lost | Wrong |
+| --- | --- | --- | --- | --- | --- |
+| Name and size as written (300) | 177 | 113 | 4 | 6 | 0 |
+| The same with misheard letters (300) | 73 | 160 | 4 | 62 | 1 |
+| A size no such product has (293) | 291 | | | | 2 |
+| A product the catalog lacks (183) | 166 | | | | 17 |
+| Inventory line, name and size (300) | 177 | | 4 | 119 | 0 |
+| Inventory line, a size no such product has (293) | 291 | | | | 2 |
+
+72 of the 80 joined phrases are cut right, and 207 of their 214 products are found.
+
+- The two wrong sizes are not mistakes: the names have "8 CM" and "5*60" where the phrase has
+  "8cm" and "5x60", and the benchmark compares them as text.
+- Most of the 17 products the catalog lacks have a sibling with every spoken word, such as
+  another length. Nothing in the phrase tells them apart.
+- An inventory line counted as lost keeps the spoken words, to be linked by hand.
+
+**Tried and not kept:** finding products without the catalog search (FTS). Ranking the whole
+catalog instead gave the same accuracy: of the 300 misheard phrases it found one more product and
+lost another. For phrases with several products it took 142 ms instead of 52 ms on a desktop JVM.
+The 52 ms version ranks only products that share a word with the phrase, and was dropped too: it
+no longer finds a product when every word is badly misheard (`ResolveSpokenProductWordIndexTest`).

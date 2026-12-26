@@ -8,7 +8,6 @@ body:
       label: Where
       options:
         - Android app
-        - Flutter app
         - Backend / API
         - CI / deploy
     validations:

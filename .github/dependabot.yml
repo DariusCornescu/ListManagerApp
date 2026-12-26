@@ -1,5 +1,5 @@
-# Keeps the SHA-pinned GitHub Actions up to date. Python, Gradle and Flutter dependencies are
-# not listed here: they are upgraded by hand, one concern per pull request.
+# Keeps the SHA-pinned GitHub Actions up to date. Python and Gradle dependencies are not listed
+# here: they are upgraded by hand, one concern per pull request.
 version: 2
 updates:
   - package-ecosystem: github-actions

@@ -10,7 +10,6 @@
 <!-- Commands you ran and their results. "Not run" is a valid answer if you say why. -->
 - [ ] Backend: `pytest -q`
 - [ ] Android: `./gradlew testDebugUnitTest testReleaseUnitTest lintPreview assemblePreview`
-- [ ] Flutter: `flutter analyze && flutter test`
 - [ ] On a phone:
 
 ## Mobile compatibility
