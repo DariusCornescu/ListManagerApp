@@ -309,6 +309,62 @@ class InventoryLineParserTest {
         assertNull(p.quantity)
     }
 
+    // ===== units and "și" =====
+
+    private fun assertLines(said: String, vararg expected: ParsedInventoryLine) =
+        assertEquals(said, expected.toList(), InventoryLineParser.parseMultiple(said))
+
+    private fun line(name: String, quantity: Double?, priceBani: Long?) =
+        ParsedInventoryLine(name, quantity, priceBani)
+
+    @Test
+    fun unitAfterTheQuantity_staysOnTheSameLine() {
+        assertLines("lapte 2 litri 5 lei", line("lapte", 2.0, 500))
+        assertLines("făină 2,5 kg la 4 lei 50", line("făină", 2.5, 450))
+        assertLines("apă 6 sticle 3 lei", line("apă", 6.0, 300))
+        assertLines("bere 2 baxuri 60 lei", line("bere", 2.0, 6000))
+        assertLines("cablu 10 metri 3 lei metrul", line("cablu", 10.0, 300))
+        assertLines("lapte cinci litri 4 lei", line("lapte", 5.0, 400))
+        assertLines("lapte 3 cutii", line("lapte", 3.0, null))
+    }
+
+    @Test
+    fun unitAfterTheQuantity_doesNotSwallowTheNextLine() {
+        assertLines("lapte 2 litri pâine 3 2 lei", line("lapte", 2.0, null), line("pâine", 3.0, 200))
+        assertLines("lapte 2 litri 5 lei litrul pâine 3", line("lapte", 2.0, 500), line("pâine", 3.0, null))
+    }
+
+    @Test
+    fun packWordsThatStartAName_beginTheNextLine() {
+        assertLines("lapte 2 saci menajeri 3", line("lapte", 2.0, null), line("saci menajeri", 3.0, null))
+        assertLines("lapte 2 saci de gunoi 3", line("lapte", 2.0, null), line("saci de gunoi", 3.0, null))
+        assertLines("lapte 2 cutie pizza 5 1 leu", line("lapte", 2.0, null), line("cutie pizza", 5.0, 100))
+    }
+
+    @Test
+    fun sizeOfTheProduct_staysInTheName() {
+        assertLines("lapte 1 litru 5 4 lei", line("lapte 1 litru", 5.0, 400))
+        assertLines("cola 2 litri 6 8 lei 50", line("cola 2 litri", 6.0, 850))
+        assertLines("suc 500 ml 10 4 lei", line("suc 500 ml", 10.0, 400))
+        assertLines("cafea 250 g boabe 3 20 lei", line("cafea 250 g boabe", 3.0, 2000))
+        assertLines("cafea 250 g", line("cafea 250 g", null, null))
+    }
+
+    @Test
+    fun andInsideAPrice_isTheSamePrice() {
+        assertLines("lapte 2 4 lei și 50 de bani", line("lapte", 2.0, 450))
+        assertLines("lapte 2 4 lei și 50", line("lapte", 2.0, 450))
+        assertLines("gumă 3 50 de bani", line("gumă", 3.0, 50))
+        assertLines("lapte cinci 4 lei și 50 de bani pâine 2", line("lapte", 5.0, 450), line("pâine", 2.0, null))
+    }
+
+    @Test
+    fun andBetweenLines_belongsToNeither() {
+        assertLines("lapte 2 4 lei și pâine 3 2 lei", line("lapte", 2.0, 400), line("pâine", 3.0, 200))
+        assertLines("lapte 2 4 lei și", line("lapte", 2.0, 400))
+        assertLines("sare și piper 2 5 lei", line("sare și piper", 2.0, 500))
+    }
+
     @Test
     fun compoundNumberWords_areOneAmount() {
         val p = InventoryLineParser.parse("ouă douăzeci și cinci 3 lei")!!
