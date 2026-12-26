@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import sys
+import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -11,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_ai_attribution as attribution  # noqa: E402
 import check_committed_secrets as secrets  # noqa: E402
 import check_test_report as report  # noqa: E402
+import fetch_robolectric_jars as jars  # noqa: E402
 import release_notes as notes  # noqa: E402
 import render_rollback as rollback  # noqa: E402
 
@@ -61,6 +65,51 @@ class TestReportTest(unittest.TestCase):
     def test_summary_mentions_counts(self):
         result = report.evaluate("backend", [report.Case("a.b", "passed")], [])
         self.assertIn("| 1 | 1 | 0 | 0 | 0 |", report.summary_markdown(result, []))
+
+
+class RobolectricJarsTest(unittest.TestCase):
+    CONTENT = b"android"
+    SHA = hashlib.sha256(CONTENT).hexdigest()
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.repository = Path(folder.name)
+        self.target = self.repository / jars.jar_path("15-x")
+        self.waits = []
+
+    def fetch(self, *answers):
+        """Each answer is the content of one download, or the error it raises."""
+        queue = list(answers)
+
+        def download(url, target):
+            answer = queue.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            target.write_bytes(answer)
+
+        return jars.fetch("15-x", self.SHA, self.repository, download=download, sleep=self.waits.append)
+
+    def test_retries_a_refused_download_with_growing_waits(self):
+        refused = urllib.error.HTTPError("u", 429, "Too Many Requests", None, None)
+        self.assertEqual(self.fetch(refused, refused, self.CONTENT), "downloaded")
+        self.assertEqual(self.waits, [5, 10])
+        self.assertEqual(self.target.read_bytes(), self.CONTENT)
+
+    def test_a_cached_jar_is_not_downloaded_again(self):
+        self.fetch(self.CONTENT)
+        self.assertEqual(self.fetch(), "cached")
+
+    def test_a_damaged_jar_is_never_left_in_place(self):
+        self.target.parent.mkdir(parents=True)
+        self.target.write_bytes(b"half")
+        with self.assertRaises(jars.FetchError):
+            self.fetch(*[b"other"] * jars.ATTEMPTS)
+        self.assertEqual(list(self.target.parent.iterdir()), [])
+
+    def test_the_committed_list_is_valid(self):
+        listed = Path(__file__).resolve().parents[2] / "robolectric-jars.txt"
+        self.assertTrue(jars.read_list(listed.read_text(encoding="utf-8")))
 
 
 class AttributionTest(unittest.TestCase):
