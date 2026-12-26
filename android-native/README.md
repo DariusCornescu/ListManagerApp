@@ -81,3 +81,11 @@ Once `ApiConfig.kt` exists:
 cd android-native
 ./gradlew assembleDebug        # or open the folder in Android Studio
 ```
+
+The release build is shrunk by R8 (`app/proguard-rules.pro`). After changing the rules or a
+dependency, check the APK for what is only reached by reflection or JNI:
+
+```bash
+./gradlew assembleRelease             # with the Firebase settings, dummy values will do
+python tools/check_release_shrink.py
+```
