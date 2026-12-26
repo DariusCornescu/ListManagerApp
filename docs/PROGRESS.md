@@ -5,6 +5,34 @@ Newest entries on top.
 
 ---
 
+## 2026-12-26 - Server: size limits, clear errors, password rules
+
+One branch per pull request, each on top of the one before. No migration.
+
+**Changed**
+- `fix/server-request-size`: bodies over 1 MB are refused with 413 before they are stored (new
+  setting `MAX_BODY_BYTES`). The catalog CSV and the audio upload keep their own limits, which used
+  to be checked only after the whole file was stored, even for someone not signed in.
+- `fix/server-invalid-input`: names that are too long, NUL characters, numbers out of range, a taken
+  distributor name, a missing distributor and deleting a team that has lists now get a 4xx. All of
+  them were 500, which phones retry for ever. A bad CSV row is reported and the rest is imported.
+  Validation errors no longer repeat what was sent.
+- `sec/password-rules`: a new password needs at least 6 characters, the minimum the app already
+  asks for. The server accepted an empty one. Existing accounts are not affected. An overlong
+  password at sign-in is now just a wrong password.
+
+**Compatibility note**
+- An overlong password at `/api/auth/login` answers 401 instead of 400. The app shows it as a wrong
+  password. Everything else here answered 500 before, or was accepted when it should not be.
+
+**Checked**
+- The backend suite, with its PostgreSQL 17 tests.
+
+**Next**
+- Wave 4, second part: edits on the phone should not wait for a request that is still running.
+
+---
+
 ## 2026-12-26 - Dictation: Stop, units, silence and the screen
 
 One branch per pull request, each on top of the one before.
