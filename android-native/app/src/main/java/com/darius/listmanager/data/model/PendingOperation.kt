@@ -80,9 +80,15 @@ sealed class OperationData {
         val idempotencyKey: String? = null ) : OperationData()
     @Serializable 
     data class UpdateSessionItem( val itemId: Long, val quantity: Int, val version: Int,
-        val idempotencyKey: String? = null ) : OperationData()
+        val idempotencyKey: String? = null,
+        /** Set when the user asked for this much more or less, not for [quantity] itself. */
+        val by: Int? = null,
+        /** Where taking away stops. At 0 the product goes. Only for [by]. */
+        val atLeast: Int = 0 ) : OperationData()
     @Serializable 
-    data class DeleteSessionItem( val itemId: Long ) : OperationData()  
+    data class DeleteSessionItem( val itemId: Long,
+        /** Set when taking this much away left nothing, unlike removing the product. */
+        val by: Int? = null ) : OperationData()
     @Serializable  
     data class ClearSession( val sessionId: Long ) : OperationData()
 

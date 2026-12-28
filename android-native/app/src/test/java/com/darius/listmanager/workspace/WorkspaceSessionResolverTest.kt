@@ -8,8 +8,13 @@ import com.darius.listmanager.data.local.entity.PendingOperationEntity
 import com.darius.listmanager.data.local.entity.SessionEntity
 import com.darius.listmanager.data.local.entity.SessionItemEntity
 import com.darius.listmanager.data.model.OperationData
+import com.darius.listmanager.data.repository.Outbox
+import com.darius.listmanager.data.repository.PendingOperationRepository
+import com.darius.listmanager.data.repository.SessionRepository
+import com.darius.listmanager.data.repository.SessionTransaction
 import com.darius.listmanager.data.workspace.Workspace
 import com.darius.listmanager.data.workspace.WorkspaceSessionResolver
+import com.darius.listmanager.network.CreateSessionRequest
 import com.darius.listmanager.network.DistributorDTO
 import com.darius.listmanager.network.GlobalSessionDTO
 import com.darius.listmanager.network.GlobalSessionItemDTO
@@ -133,6 +138,63 @@ class WorkspaceSessionResolverTest {
         assertEquals(WorkspaceSessionResolver.ResolveResult.Offline, result)
         assertNull(dao.getActiveSession(accountUserId = 1, teamId = null))
         assertEquals(10L, dao.getActiveSession(accountUserId = 1, teamId = 4)?.id)
+    }
+
+    /** The server has no list. The phone makes its own while [during] is asked. */
+    private fun resolveWhileDictating(during: String): Long = runBlocking {
+        val sessions = SessionRepository(
+            database.sessionDao(), database.sessionItemDao(), Outbox.None,
+            PendingOperationRepository(database.pendingOperationDao()) { 0L },
+            SessionTransaction.room(database), currentUserId = { 0L },
+        )
+        var made = 0L
+        val server = object : ListManagerApi by api() {
+            override suspend fun getActiveSession(teamId: Long?): Response<GlobalSessionDTO> {
+                if (during == "get") made = sessions.getOrCreateActiveSession(null).id
+                return Response.error(404, "none".toResponseBody())
+            }
+            override suspend fun createSession(request: CreateSessionRequest): Response<GlobalSessionDTO> {
+                check(during == "create") { "Created a second list" }
+                made = sessions.getOrCreateActiveSession(null).id
+                return Response.success(GlobalSessionDTO(10, "Current Session", true, "2026-09-13", null, 0, 1, null))
+            }
+        }
+        val result = WorkspaceSessionResolver(database, server, currentUserId = { 0L }).resolve(Workspace.Personal)
+        assertEquals(WorkspaceSessionResolver.ResolveResult.Offline, result)
+        made
+    }
+
+    @Test
+    fun aListMadeDuringTheRequests_staysTheOpenOne() = runBlocking {
+        for (during in listOf("get", "create")) {
+            val made = resolveWhileDictating(during)
+            assertEquals(during, made, database.sessionDao().getActiveSession(0, null)?.id)
+            database.clearAllTables()
+        }
+    }
+
+    /** The server answers with list 10, but [meanwhile] happens before the answer arrives. */
+    private suspend fun resolveLate(meanwhile: suspend () -> Unit) {
+        val server = object : ListManagerApi by api() {
+            override suspend fun getActiveSession(teamId: Long?): Response<GlobalSessionDTO> {
+                meanwhile()
+                return api().getActiveSession(teamId)
+            }
+        }
+        WorkspaceSessionResolver(database, server, currentUserId = { 0L }).resolve(Workspace.Personal)
+    }
+
+    @Test
+    fun aLateAnswer_doesntReplaceTheListMadeAndSentMeanwhile() = runBlocking {
+        resolveLate { database.sessionDao().activateServerSession(11, "Newer", 0, null) }
+        assertEquals(11L, database.sessionDao().getActiveSession(0, null)?.id)
+    }
+
+    @Test
+    fun aLateAnswer_doesntReopenAFinishedList() = runBlocking {
+        database.sessionDao().insert(SessionEntity(id = 10, accountUserId = 0))
+        resolveLate { database.sessionDao().completeSession(10) }
+        assertNull(database.sessionDao().getActiveSession(0, null))
     }
 
     private fun api(catalogAvailable: Boolean = true, listTeamId: Long? = null): ListManagerApi {

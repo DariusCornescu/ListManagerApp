@@ -32,6 +32,7 @@ class SessionOutboxPersistenceTest {
     private var committedQuantity = 0
     private val seenKeys = mutableSetOf<String>()
     private var loseResponse = false
+    private var answeredProduct = 7L
     private val requests = mutableListOf<AddItemRequest>()
 
     private fun openDatabase(): AppDatabase = Room.databaseBuilder(
@@ -67,26 +68,23 @@ class SessionOutboxPersistenceTest {
             throw IOException("Server committed but response was lost")
         }
         Response.success(GlobalSessionItemDTO(
-            id = 500, session_id = 10, product_id = 7, quantity = committedQuantity,
+            id = 500, session_id = 10, product_id = answeredProduct, quantity = committedQuantity,
             version = 9, created_at = "2026-09-11T00:00:00", updated_at = "2026-09-11T00:00:00",
             product_name = "Product", distributor_name = "Supplier",
         ))
     } as ListManagerApi
 
-    private fun repository(dao: PendingOperationDao = database.pendingOperationDao()) = SessionRepository(
-        database.sessionDao(), database.sessionItemDao(), api(),
-        PendingOperationRepository(dao), SessionTransaction.room(database),
-    )
+    private suspend fun add() = database.sending(api()) { edits.addOrIncrementItem(10, 7, 3) }
 
     @Test fun lostResponse_survivesDatabaseReopen_andReplaysOnce() = runBlocking {
         loseResponse = true
-        repository().addOrIncrementItem(10, 7, 3)
-        val original = database.pendingOperationDao().getAllPending().single()
+        add()
+        val original = database.pendingOperationDao().getUnfinished().single()
         assertEquals(3, database.sessionItemDao().getItem(10, 7)!!.quantity)
         database.close()
         database = openDatabase()
         val pending = PendingOperationRepository(database.pendingOperationDao())
-        val restored = pending.prepareForReplay(database.pendingOperationDao().getAllPending().single())
+        val restored = pending.prepareForReplay(database.pendingOperationDao().getUnfinished().single())
         assertEquals(original.operationData, restored.operationData)
         val operation = Json.decodeFromString<OperationData>(restored.operationData)
         val response = SessionItemOperationSender(api()).send(operation)
@@ -100,38 +98,40 @@ class SessionOutboxPersistenceTest {
             override suspend fun insert(operation: PendingOperationEntity): Long = throw IOException("disk full")
         }
         try {
-            repository(failingDao).addOrIncrementItem(10, 7, 3)
+            SessionRepository(
+                database.sessionDao(), database.sessionItemDao(), Outbox.None,
+                PendingOperationRepository(failingDao), SessionTransaction.room(database),
+            ).addOrIncrementItem(10, 7, 3)
             fail("Persistence failure should propagate")
         } catch (_: IOException) {
             assertNull(database.sessionItemDao().getItem(10, 7))
-            assertTrue(database.pendingOperationDao().getAllPending().isEmpty())
+            assertTrue(database.pendingOperationDao().getUnfinished().isEmpty())
             assertTrue(requests.isEmpty())
         }
     }
 
     @Test fun success_rekeysLocalItem_andAcknowledgesOutbox() = runBlocking {
-        repository().addOrIncrementItem(10, 7, 3)
+        add()
         val item = database.sessionItemDao().getItem(10, 7)!!
         assertEquals(500L, item.id)
         assertEquals(9, item.version)
-        assertTrue(database.pendingOperationDao().getAllPending().isEmpty())
+        assertTrue(database.pendingOperationDao().getUnfinished().isEmpty())
     }
 
     @Test fun acknowledgementFailure_rollsBackServerMirror_andRetainsReplay() = runBlocking {
-        val failingDao = object : PendingOperationDao by database.pendingOperationDao() {
-            override suspend fun deleteById(id: Long) { throw IllegalStateException("ack failed") }
-        }
-        repository(failingDao).addOrIncrementItem(10, 7, 3)
+        // The phone doesn't know this product, so the answer can't be saved.
+        answeredProduct = 999
+        add()
         val local = database.sessionItemDao().getItem(10, 7)!!
         assertNotEquals(500L, local.id)
         assertEquals(1, local.version)
-        assertEquals(1, database.pendingOperationDao().getAllPending().size)
+        assertEquals(1, database.pendingOperationDao().getUnfinished().size)
     }
     @Test fun failedOperation_becomesReadyWhenBackoffExpires() = runBlocking {
         loseResponse = true
-        repository().addOrIncrementItem(10, 7, 3)
+        add()
         val dao = database.pendingOperationDao()
-        val op = dao.getAllPending().single()
+        val op = dao.getUnfinished().single()
         dao.markAsFailed(op.id, error = "offline", scheduledFor = 100)
         assertTrue(dao.getReadyForSync(99).isEmpty())
         assertEquals(op.id, dao.getReadyForSync(100).single().id)
@@ -139,9 +139,9 @@ class SessionOutboxPersistenceTest {
 
     @Test fun interruptedOperation_isAvailableForRecovery() = runBlocking {
         loseResponse = true
-        repository().addOrIncrementItem(10, 7, 3)
+        add()
         val dao = database.pendingOperationDao()
-        val op = dao.getAllPending().single()
+        val op = dao.getUnfinished().single()
         dao.markAsInProgress(op.id)
         assertEquals(op.id, dao.getReadyForSync(Long.MAX_VALUE).single().id)
     }

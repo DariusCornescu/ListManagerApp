@@ -10,6 +10,7 @@ import com.darius.listmanager.data.local.entity.SessionEntity
 import com.darius.listmanager.data.local.entity.SessionItemEntity
 import com.darius.listmanager.data.local.entity.UnknownProductEntity
 import com.darius.listmanager.data.model.SyncResult
+import com.darius.listmanager.data.repository.Outbox
 import com.darius.listmanager.data.repository.PendingOperationRepository
 import com.darius.listmanager.data.repository.SessionRepository
 import com.darius.listmanager.data.repository.SessionTransaction
@@ -17,7 +18,6 @@ import com.darius.listmanager.data.usecase.PrePdfCheckResult
 import com.darius.listmanager.data.usecase.PreparePrePdfCheckUseCase
 import com.darius.listmanager.data.workspace.Workspace
 import com.darius.listmanager.data.workspace.WorkspaceSessionResolver
-import com.darius.listmanager.network.ListManagerApi
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -32,7 +32,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.SQLiteMode
-import java.lang.reflect.Proxy
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE)
@@ -57,14 +56,10 @@ class PreparePrePdfCheckUseCaseTest {
         db.sessionItemDao().insert(SessionItemEntity(101, 50, 11, 3))
         db.sessionItemDao().insert(SessionItemEntity(102, 50, 12, 4))
 
-        val unusedApi = Proxy.newProxyInstance(
-            ListManagerApi::class.java.classLoader,
-            arrayOf(ListManagerApi::class.java),
-        ) { _, method, _ -> error("Unexpected API call: ${method.name}") } as ListManagerApi
         sessionRepository = SessionRepository(
             sessionDao = db.sessionDao(),
             sessionItemDao = db.sessionItemDao(),
-            api = unusedApi,
+            outbox = Outbox.None,
             pendingOps = PendingOperationRepository(db.pendingOperationDao(), currentUserId = { 1L }),
             transaction = SessionTransaction.room(db),
             currentUserId = { 1L },

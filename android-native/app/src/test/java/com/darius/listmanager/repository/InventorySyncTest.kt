@@ -515,6 +515,31 @@ class InventorySyncTest {
         assertTrue(nextAccount.getAllFlow(null).first().isEmpty())
     }
 
+    @Test fun theNextAccountsRows_goToItsOwnInventory() = runBlocking {
+        val server = Server()
+        val phone = Phone(server, USER_A, teamId = null)
+        var signedIn = USER_A
+        val inventories = mutableListOf<Long>()
+        val ownInventory = object : ListManagerApi by server.api {
+            override suspend fun getInventory(teamId: Long?) =
+                Response.success(InventoryDTO(signedIn, signedIn, teamId, emptyList()))
+            override suspend fun addInventoryItem(inventoryId: Long, request: InventoryItemCreate): Response<InventoryItemDTO> {
+                inventories += inventoryId
+                return server.api.addInventoryItem(inventoryId, request)
+            }
+        }
+        // One service for as long as the app runs, as the outbox has.
+        val sync = SyncService(context, phone.db, ownInventory, currentUserId = { signedIn })
+        val inventory = InventoryRepository(phone.db, currentUserId = { signedIn })
+        inventory.insert(null, "Mine", null, 1.0, 1, 0L)
+        sync.syncPendingOperations()
+        signedIn = USER_B
+        inventory.insert(null, "Theirs", null, 1.0, 1, 0L)
+        sync.syncPendingOperations()
+
+        assertEquals(listOf(USER_A, USER_B), inventories)
+    }
+
     @Test fun rowsFromBeforeSharing_areAdoptedOnce_andUploaded() = runBlocking {
         val server = Server()
         val phone = Phone(server, USER_A, teamId = null)

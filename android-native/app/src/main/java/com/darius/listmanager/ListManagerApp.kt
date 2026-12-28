@@ -22,11 +22,17 @@ import com.darius.listmanager.data.websocket.WebSocketService
 import com.darius.listmanager.data.websocket.WebSocketState
 import com.darius.listmanager.sync.CatalogEtags
 import com.darius.listmanager.sync.SyncService
+import com.darius.listmanager.data.model.SyncResult
+import com.darius.listmanager.data.repository.OutboxSender
+import com.darius.listmanager.data.repository.SessionWriteCoordinator
 import com.darius.listmanager.sync.SyncWorker
 import com.darius.listmanager.sync.SyncWorkManager
 import com.darius.listmanager.ui.components.CloseDrawerOnBack
 import com.darius.listmanager.ui.components.DrawerContent
 import com.darius.listmanager.ui.navigation.NavGraph
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.flowOf
 
@@ -66,6 +72,14 @@ class ListManagerApp : Application() {
             RetrofitClient.setAuthToken(token)
             tokenService.getAuthenticatedUserId()?.let(AuthState::setUserId)
             Log.d("ListManagerApp", "Restored saved auth token")
+        }
+
+        // Sends each edit as soon as it is saved. The worker takes over when that fails.
+        SessionWriteCoordinator.outbox = OutboxSender(CoroutineScope(SupervisorJob() + Dispatchers.IO)) {
+            val result = tokenService.syncPendingOperations(skipBackoff = true, refreshWhenDone = false)
+            if (result is SyncResult.Error && result.retryable && AuthState.userId.value != null) {
+                SyncWorker.scheduleImmediateSync(this)
+            }
         }
 
         // Process-wide, so rotating the screen or replacing the activity doesn't count as

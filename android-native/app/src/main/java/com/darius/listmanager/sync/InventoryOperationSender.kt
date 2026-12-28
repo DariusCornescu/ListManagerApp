@@ -3,11 +3,13 @@ package com.darius.listmanager.sync
 import androidx.room.withTransaction
 import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.model.OperationData
+import com.darius.listmanager.data.repository.SessionWriteCoordinator
 import com.darius.listmanager.network.InventoryClearRequest
 import com.darius.listmanager.network.InventoryItemCreate
 import com.darius.listmanager.network.InventoryItemDTO
 import com.darius.listmanager.network.InventoryItemUpdate
 import com.darius.listmanager.network.ListManagerApi
+import kotlinx.coroutines.sync.withLock
 import retrofit2.Response
 
 internal sealed interface InventorySend {
@@ -16,28 +18,31 @@ internal sealed interface InventorySend {
 }
 
 /**
- * Sends one queued inventory operation. The row's current values and version are read at
+ * Sends queued inventory operations, for one run of the queue. The row's current values and version are read at
  * send time, so edits queued behind this one need no rewriting when it is acknowledged.
  */
 internal class InventoryOperationSender(
     private val database: AppDatabase,
     private val api: ListManagerApi,
+    private val currentUserId: () -> Long?,
 ) {
     private val dao = database.inventoryItemDao()
-    private val inventoryIds = mutableMapOf<Long?, Long>()
+    /** By account too: without a team, the inventory is the account's own. */
+    private val inventoryIds = mutableMapOf<Pair<Long?, Long?>, Long>()
 
     /**
      * A failed lookup is reported with its real status. The 404 of someone removed from the
      * team must be held for the user: as a retryable failure it would block all sync forever.
      */
     private suspend inline fun withInventory(teamId: Long?, send: (Long) -> InventorySend): InventorySend {
-        inventoryIds[teamId]?.let { return send(it) }
+        val account = currentUserId()
+        inventoryIds[account to teamId]?.let { return send(it) }
         val response = api.getInventory(teamId)
         val id = response.body()?.id
         if (!response.isSuccessful || id == null) {
             return InventorySend.Failed(if (response.isSuccessful) 500 else response.code())
         }
-        inventoryIds[teamId] = id
+        inventoryIds[account to teamId] = id
         return send(id)
     }
 
@@ -87,9 +92,11 @@ internal class InventoryOperationSender(
     private suspend fun acknowledge(uuid: String, response: Response<InventoryItemDTO>): InventorySend {
         if (!response.isSuccessful) return InventorySend.Failed(response.code())
         val dto = response.body() ?: return InventorySend.Failed(500)
-        database.withTransaction {
-            val row = dao.getByUuid(uuid) ?: return@withTransaction
-            if (dto.deleted) dao.deleteById(row.id) else dao.update(row.copy(version = dto.version))
+        SessionWriteCoordinator.mutex.withLock {
+            database.withTransaction {
+                val row = dao.getByUuid(uuid) ?: return@withTransaction
+                if (dto.deleted) dao.deleteById(row.id) else dao.update(row.copy(version = dto.version))
+            }
         }
         return InventorySend.Done
     }

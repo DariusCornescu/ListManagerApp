@@ -10,9 +10,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Runs an edit to its end even if the screen is left meanwhile. An edit may wait for an earlier
- * one to be sent, and until its turn comes it is saved nowhere. It belongs to whoever is
- * signed in now, even if they sign out before it is saved.
+ * Runs an edit to its end even if the screen is left meanwhile. A phrase is matched before its
+ * products are saved, and an edit may wait for another change to the lists. It belongs to
+ * whoever is signed in now, even if they sign out before it is saved.
  */
 internal fun CoroutineScope.launchEdit(block: suspend CoroutineScope.() -> Unit): Job {
     val account = EditAccount(AuthState.userId.value ?: PendingOperationRepository.GUEST_ACCOUNT_ID)

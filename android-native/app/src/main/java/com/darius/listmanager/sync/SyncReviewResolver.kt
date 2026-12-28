@@ -81,7 +81,7 @@ class SyncReviewResolver(
 
     /** Releases any held operation back to the queue, unchanged. */
     suspend fun retry(operationId: Long): ReviewOutcome {
-        SessionWriteCoordinator.mutex.withLock {
+        whileNothingIsSent {
             val operation = database.pendingOperationDao().getById(operationId)
                 ?: return ReviewOutcome.RESOLVED
             database.pendingOperationDao().update(operation.released())
@@ -97,7 +97,7 @@ class SyncReviewResolver(
 
     /** Drops the local edit plus the queued edits built on it; the server's data wins. */
     suspend fun discard(operationId: Long): ReviewOutcome {
-        SessionWriteCoordinator.mutex.withLock {
+        whileNothingIsSent {
             database.withTransaction {
                 val pending = database.pendingOperationDao()
                 val held = pending.getById(operationId) ?: return@withTransaction
@@ -123,8 +123,12 @@ class SyncReviewResolver(
         data class Stop(val outcome: ReviewOutcome) : Rebase
     }
 
+    private suspend inline fun whileNothingIsSent(change: () -> Unit) =
+        SessionWriteCoordinator.sendLock.withLock { SessionWriteCoordinator.mutex.withLock { change() } }
+
+    /** Asks the server without the write lock, so the row is read again before it is changed. */
     private suspend fun rebaseOntoServer(operationId: Long): Rebase =
-        SessionWriteCoordinator.mutex.withLock {
+        SessionWriteCoordinator.sendLock.withLock {
             val pending = database.pendingOperationDao()
             val operation = pending.getById(operationId)
                 ?: return@withLock Rebase.Stop(ReviewOutcome.RESOLVED)
@@ -153,15 +157,19 @@ class SyncReviewResolver(
 
             // A 409 proves the server never recorded this idempotency key (only successes
             // reach the ledger), so changing the version cannot apply the edit twice.
-            database.withTransaction {
-                pending.update(
-                    operation.released().copy(
-                        operationData = json.encodeToString<OperationData>(data.copy(version = server.version)),
+            SessionWriteCoordinator.mutex.withLock {
+                val current = database.sessionItemDao().getById(data.itemId)
+                    ?: return@withLock Rebase.Stop(ReviewOutcome.ITEM_GONE)
+                database.withTransaction {
+                    pending.update(
+                        operation.released().copy(
+                            operationData = json.encodeToString<OperationData>(data.copy(version = server.version)),
+                        )
                     )
-                )
-                database.sessionItemDao().insert(local.copy(version = server.version))
+                    database.sessionItemDao().insert(current.copy(version = server.version))
+                }
+                Rebase.Done
             }
-            Rebase.Done
         }
 
     /** The queued edit reads the row at send time, so only the row's version moves. */
@@ -170,7 +178,7 @@ class SyncReviewResolver(
         data: OperationData.UpdateInventoryItem,
     ): Rebase {
         val rows = database.inventoryItemDao()
-        val local = rows.getByUuid(data.itemUuid) ?: return Rebase.Stop(ReviewOutcome.ITEM_GONE)
+        rows.getByUuid(data.itemUuid) ?: return Rebase.Stop(ReviewOutcome.ITEM_GONE)
         val response = try {
             api.getInventory(data.teamId)
         } catch (e: CancellationException) {
@@ -183,9 +191,12 @@ class SyncReviewResolver(
         val server = serverItems.firstOrNull { it.item_uuid == data.itemUuid }
             ?: return Rebase.Stop(ReviewOutcome.ITEM_GONE)
 
-        database.withTransaction {
-            rows.update(local.copy(version = server.version))
-            database.pendingOperationDao().update(operation.released())
+        SessionWriteCoordinator.mutex.withLock {
+            val current = rows.getByUuid(data.itemUuid) ?: return Rebase.Stop(ReviewOutcome.ITEM_GONE)
+            database.withTransaction {
+                rows.update(current.copy(version = server.version))
+                database.pendingOperationDao().update(operation.released())
+            }
         }
         return Rebase.Done
     }
