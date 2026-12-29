@@ -28,7 +28,7 @@ def test_dry_run_previews_without_writing(client, admin_headers):
     body = resp.json()
     assert body["new"] == 2
     assert body["committed"] is False
-    assert client.get("/api/catalog/products").json() == []
+    assert client.get("/api/catalog/products", headers=admin_headers).json() == []
 
 
 def test_commit_persists(client, admin_headers):
@@ -40,7 +40,8 @@ def test_commit_persists(client, admin_headers):
     )
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["committed"] is True
-    names = {p["name"] for p in client.get("/api/catalog/products").json()}
+    listed = client.get("/api/catalog/products", headers=admin_headers).json()
+    names = {p["name"] for p in listed}
     assert names == {"Milk", "Bread"}
 
 

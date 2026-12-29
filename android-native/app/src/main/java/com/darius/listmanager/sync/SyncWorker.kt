@@ -114,8 +114,7 @@ class SyncWorker( context: Context, params: WorkerParameters ) : CoroutineWorker
         Log.d(TAG, "Starting sync work...")
         Log.d(TAG, "Attempt: $runAttemptCount")
 
-        // Note: Catalog endpoints are now public, so we can sync without login
-        // Session endpoints still require auth
+        // Signed out, the server refuses both the replay and the catalog; the cache stays.
 
         try {
             // Sync pending operations

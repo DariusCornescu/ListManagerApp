@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import models, schemas
-from ..auth import get_current_admin_user
+from ..auth import get_current_admin_user, get_current_user
 from ..database import get_db
 from ..websocket_manager import manager
 
@@ -68,7 +68,7 @@ def _etag_matches(if_none_match: Optional[str], etag: str) -> bool:
 def _conditional_json(request: Request, rows: list) -> Response:
     """Answer with the rows, or a bodyless 304 when the client already holds them.
 
-    The ETag hashes the public body, so it can't reveal anything the body doesn't.
+    The ETag hashes the body the caller gets, so it can't reveal anything the body doesn't.
     """
     body = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     etag = f'"{hashlib.sha256(body).hexdigest()[:32]}"'
@@ -79,8 +79,12 @@ def _conditional_json(request: Request, rows: list) -> Response:
 
 
 @router.get("/api/catalog/distributors", response_model=List[schemas.DistributorDTO])
-def get_distributors(request: Request, db: Session = Depends(get_db)):
-    """Get all distributors. Supports If-None-Match."""
+def get_distributors(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    """Get all distributors, for any signed-in account. Supports If-None-Match."""
     distributors = db.query(models.Distributor).order_by(models.Distributor.id).all()
     return _conditional_json(
         request,
@@ -89,7 +93,11 @@ def get_distributors(request: Request, db: Session = Depends(get_db)):
 
 
 @router.get("/api/catalog/distributors/{distributor_id}", response_model=schemas.DistributorDTO)
-def get_distributor(distributor_id: int, db: Session = Depends(get_db)):
+def get_distributor(
+    distributor_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
     """Get distributor by ID"""
     distributor = db.query(models.Distributor).filter(
         models.Distributor.id == distributor_id
@@ -221,8 +229,15 @@ async def delete_distributor(
 
 
 @router.get("/api/catalog/products", response_model=List[schemas.ProductPublicDTO])
-def get_products(request: Request, search: str = None, db: Session = Depends(get_db)):
+def get_products(
+    request: Request,
+    search: str = None,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
     """Get all products, optionally filter by search query. Stays a full list for mobile clients.
+
+    For any signed-in account.
 
     Supports If-None-Match, so a phone can check for changes without downloading the list.
     """
@@ -242,7 +257,11 @@ def get_products(request: Request, search: str = None, db: Session = Depends(get
 
 
 @router.get("/api/catalog/products/{product_id}", response_model=schemas.ProductPublicDTO)
-def get_product(product_id: int, db: Session = Depends(get_db)):
+def get_product(
+    product_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
     """Get product by ID"""
     product = db.query(models.Product).filter(
         models.Product.id == product_id

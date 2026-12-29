@@ -244,10 +244,13 @@ class BackendContractE2ETest {
     fun catalog_hydratesRoom_andSpokenRomanianResolvesToTheSeededProduct() = runBlocking {
         val account = signUpAndIn()
 
-        // The catalog is public: the raw endpoints answer without a token.
+        // The catalog needs a login: without a token nothing is listed.
         val anonymous = api(MemoryTokenStore())
-        val distributors = anonymous.getDistributors()
-        val products = anonymous.getProducts()
+        assertEquals(403, anonymous.getDistributors().code())
+        assertEquals(403, anonymous.getProducts().code())
+
+        val distributors = account.api.getDistributors()
+        val products = account.api.getProducts()
         assertEquals(200, distributors.code())
         assertEquals(200, products.code())
         assertTrue("seed has distributors", distributors.body()!!.isNotEmpty())
