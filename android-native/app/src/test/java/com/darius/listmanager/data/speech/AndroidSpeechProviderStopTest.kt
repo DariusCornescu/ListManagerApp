@@ -7,6 +7,7 @@ import android.content.pm.ServiceInfo
 import android.os.Bundle
 import android.os.Looper
 import android.speech.RecognitionService
+import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +78,20 @@ class AndroidSpeechProviderStopTest {
 
     private val finals get() = seen.filterIsInstance<SpeechState.Final>()
     private val state get() = provider.speechState.value
+
+    private fun expectedByRecognizer() =
+        shadowOf(latest()).lastRecognizerIntent.getStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS)
+
+    @Test
+    fun theRecognizerIsToldWhichWordsToExpectFromTheNextPhraseOn() {
+        assertEquals(null, expectedByRecognizer())
+
+        provider.expectedWords = listOf("kelmit", "dorvex")
+        result("lapte")
+        idle()
+
+        assertEquals(arrayListOf("kelmit", "dorvex"), expectedByRecognizer())
+    }
 
     @Test
     fun stop_deliversTheWholePhrase_once_andDoesNotListenAgain() {

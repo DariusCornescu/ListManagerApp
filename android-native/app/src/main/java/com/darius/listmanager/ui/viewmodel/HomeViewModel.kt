@@ -22,6 +22,8 @@ import com.darius.listmanager.util.AliasPhrase
 import com.darius.listmanager.util.RankedProduct
 import com.darius.listmanager.util.SensitiveLog
 import com.darius.listmanager.util.SpokenQuantity
+import com.darius.listmanager.util.SpokenWords
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The most recent add from Home. [token] tells two adds of the same product apart. */
 data class LastAdded(
@@ -148,6 +151,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        expectCatalogWords()
+
         // Prepare the catalog for matching now, so the first dictated phrase does not wait for it.
         viewModelScope.launch {
             try {
@@ -160,7 +165,20 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     // ==================== Speech Recognition ====================
 
+    /** The catalog's words for the recognizer. The first phrase does not wait for them. */
+    private fun expectCatalogWords() {
+        viewModelScope.launch {
+            try {
+                val products = productRepository.getAllLocal()
+                speechRepository.expectedWords = withContext(Dispatchers.Default) { SpokenWords.from(products) }
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not read the catalog's words", e)
+            }
+        }
+    }
+
     fun startListening() {
+        expectCatalogWords()
         speechRepository.startListening()
         _uiState.value = _uiState.value.copy(
             message = null,

@@ -7,6 +7,8 @@ interface SpeechRepository {
     val speechState: Flow<SpeechState>
     /** On when one phrase is expected: silence ends listening. Off: it goes on until stopped. */
     var stopsAfterSilence: Boolean
+    /** Words likely to be said. A recognizer may lean towards them, or ignore them. */
+    var expectedWords: List<String>
     fun startListening()
     /** Closes the microphone and drops the phrase being said. */
     fun stopListening()
