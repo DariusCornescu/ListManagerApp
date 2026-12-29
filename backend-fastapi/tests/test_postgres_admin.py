@@ -122,6 +122,8 @@ def test_delete_user_without_data_cascades_their_tokens(
         json={"username": "pg-free", "password": "test-only-password"},
     )
     assert login.status_code == 200
+    pg_session.add(models.UserIdentity(user_id=user_id, provider="google", subject="g-1"))
+    pg_session.commit()
 
     response = pg_client.delete(f"/api/admin/users/{user_id}", headers=admin_headers)
 
@@ -134,6 +136,8 @@ def test_delete_user_without_data_cascades_their_tokens(
         .count()
         == 0
     )
+    # Otherwise the person could never use that Google account here again.
+    assert pg_session.query(models.UserIdentity).count() == 0
 
 
 def _product(session, distributor_name="PG Distributor"):

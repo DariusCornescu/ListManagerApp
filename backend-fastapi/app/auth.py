@@ -21,6 +21,8 @@ ACCESS_TOKEN_EXPIRE_MINUTES = settings.ACCESS_TOKEN_EXPIRE_MINUTES
 REFRESH_TOKEN_EXPIRE_DAYS = settings.REFRESH_TOKEN_EXPIRE_DAYS
 REFRESH_REUSE_GRACE_SECONDS = settings.REFRESH_REUSE_GRACE_SECONDS
 BCRYPT_MAX_PASSWORD_LENGTH = 72
+# Stored for an account made with Google. It is no bcrypt hash, so no password matches it.
+UNUSABLE_PASSWORD = "!"
 # auto_error off: newer FastAPI answers a missing token with 401, but clients treat
 # 401 as "session expired", so get_current_user keeps the established 403.
 security = HTTPBearer(auto_error=False)

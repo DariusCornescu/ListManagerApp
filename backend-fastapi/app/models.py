@@ -37,6 +37,26 @@ class RefreshToken(Base):
     revoked_at = Column(DateTime, nullable=True)
 
 
+class UserIdentity(Base):
+    """An account at a sign-in provider that opens one of our accounts."""
+
+    __tablename__ = "user_identities"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    provider = Column(String(20), nullable=False)
+    # The provider's permanent id for the account; its email can change.
+    subject = Column(String(255), nullable=False)
+    # Only shown to the user, so they know which account they connected.
+    email = Column(String(255), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=func.now(), server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("provider", "subject", name="uq_user_identities_provider_subject"),
+        UniqueConstraint("user_id", "provider", name="uq_user_identities_user_id_provider"),
+    )
+
+
 class AuthEvent(Base):
     """One sign-in, sign-out or account action, kept for the admin activity view.
 

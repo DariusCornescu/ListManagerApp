@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     # may never have received its successor on a flaky shop network.
     REFRESH_REUSE_GRACE_SECONDS: int = 300
 
+    # The OAuth client ID of type "Web application" from Google Cloud; not a secret. The phone asks
+    # Google for a token made out to it. Empty turns Google sign-in off.
+    GOOGLE_CLIENT_ID: Optional[str] = None
+
     DATABASE_URL: str = "sqlite:///./listmanager.db"
 
     # Sign-in and sign-out events are personal data; older rows are deleted.

@@ -131,6 +131,7 @@ all described in [backend-fastapi/.env.example](backend-fastapi/.env.example):
 | `ADMIN_PASSWORD` | Seeds the admin account. Without it no admin user is created. |
 | `CORS_ORIGINS` | Browser origins allowed, for a web client on another address. |
 | `ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS`, `REFRESH_REUSE_GRACE_SECONDS` | Token settings, with defaults. |
+| `GOOGLE_CLIENT_ID` | Turns on Google sign-in. Not a secret; see [DEPLOYMENT.md](DEPLOYMENT.md#google-sign-in). |
 | `RATE_LIMIT_ENABLED` | Rate limiting on the auth endpoints, on by default. |
 | `SEED_DEV_USERS`, `TEST_USER_PASSWORD` | Optional test user for development. |
 | `MAX_BODY_BYTES`, `MAX_IMPORT_BYTES` | Optional size limits: any request body (1 MB) and the catalog CSV (5 MB). |
