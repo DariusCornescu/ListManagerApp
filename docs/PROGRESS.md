@@ -5,6 +5,16 @@ Newest entries on top.
 
 ---
 
+## 2026-12-30 - Server: no default admin password, test tools out of production
+
+**Changed** (`sec/default-admin`)
+- Removed `app/init_db.py`, which nothing ran and which made an `admin` account with a default
+  password. Startup seeding (`app/seed_admin.py`) creates one only when `ADMIN_PASSWORD` is set.
+- `pytest` and `pytest-asyncio` moved to `requirements-dev.txt`. Production installs
+  `requirements.txt`; to run the tests, install `requirements-dev.txt`.
+
+---
+
 ## 2026-12-30 - Server and phone: email and password need proof
 
 **Changed** (`sec/current-password`)
