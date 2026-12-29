@@ -3,6 +3,12 @@ import pytest
 from fastapi import status
 
 
+@pytest.fixture
+def signed_in(client, auth_headers):
+    """Reads need an account; a test's own headers still take precedence."""
+    client.headers.update(auth_headers)
+
+
 class TestDistributorCRUD:
     """Tests for Distributor CRUD operations"""
 
@@ -62,8 +68,9 @@ class TestDistributorCRUD:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "already exists" in response.json()["detail"]
 
+    @pytest.mark.usefixtures("signed_in")
     def test_get_all_distributors(self, client, sample_distributor):
-        """Test retrieving all distributors (no auth required for GET)"""
+        """Test retrieving all distributors"""
         response = client.get("/api/catalog/distributors")
 
         assert response.status_code == status.HTTP_200_OK
@@ -71,6 +78,7 @@ class TestDistributorCRUD:
         assert len(distributors) >= 1
         assert distributors[0]["distributor_name"] == "Test Distributor"
 
+    @pytest.mark.usefixtures("signed_in")
     def test_get_distributor_by_id(self, client, sample_distributor):
         """Test retrieving a specific distributor by ID"""
         response = client.get(f"/api/catalog/distributors/{sample_distributor.id}")
@@ -80,6 +88,7 @@ class TestDistributorCRUD:
         assert data["id"] == sample_distributor.id
         assert data["distributor_name"] == "Test Distributor"
 
+    @pytest.mark.usefixtures("signed_in")
     def test_get_nonexistent_distributor(self, client):
         """Test retrieving nonexistent distributor returns 404"""
         response = client.get("/api/catalog/distributors/99999")
@@ -129,6 +138,7 @@ class TestDistributorCRUD:
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert "Distributor not found" in response.json()["detail"]
 
+    @pytest.mark.usefixtures("signed_in")
     def test_delete_distributor(self, client, admin_headers, sample_distributor):
         """Test deleting a distributor with admin authentication"""
         response = client.delete(
@@ -214,8 +224,9 @@ class TestProductCRUD:
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
+    @pytest.mark.usefixtures("signed_in")
     def test_get_all_products(self, client, sample_product):
-        """Test retrieving all products (no auth required for GET)"""
+        """Test retrieving all products"""
         response = client.get("/api/catalog/products")
 
         assert response.status_code == status.HTTP_200_OK
@@ -223,6 +234,7 @@ class TestProductCRUD:
         assert len(products) >= 1
         assert products[0]["name"] == "Test Product"
 
+    @pytest.mark.usefixtures("signed_in")
     def test_search_products_by_name(self, client, sample_product):
         """Test searching products by name"""
         response = client.get("/api/catalog/products?search=Test")
@@ -232,6 +244,7 @@ class TestProductCRUD:
         assert len(products) >= 1
         assert "Test" in products[0]["name"]
 
+    @pytest.mark.usefixtures("signed_in")
     def test_search_products_by_alias(self, client, sample_product):
         """Test searching products by alias"""
         response = client.get("/api/catalog/products?search=alias1")
@@ -241,6 +254,7 @@ class TestProductCRUD:
         assert len(products) >= 1
         assert "alias1" in products[0]["aliases"]
 
+    @pytest.mark.usefixtures("signed_in")
     def test_search_products_no_results(self, client):
         """Test searching products with no results"""
         response = client.get("/api/catalog/products?search=nonexistent")
@@ -249,6 +263,7 @@ class TestProductCRUD:
         products = response.json()
         assert len(products) == 0
 
+    @pytest.mark.usefixtures("signed_in")
     def test_get_product_by_id(self, client, sample_product):
         """Test retrieving a specific product by ID"""
         response = client.get(f"/api/catalog/products/{sample_product.id}")
@@ -258,6 +273,7 @@ class TestProductCRUD:
         assert data["id"] == sample_product.id
         assert data["name"] == "Test Product"
 
+    @pytest.mark.usefixtures("signed_in")
     def test_get_nonexistent_product(self, client):
         """Test retrieving nonexistent product returns 404"""
         response = client.get("/api/catalog/products/99999")
@@ -313,6 +329,7 @@ class TestProductCRUD:
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert "Product not found" in response.json()["detail"]
 
+    @pytest.mark.usefixtures("signed_in")
     def test_delete_product(self, client, admin_headers, sample_product):
         """Test deleting a product with admin authentication"""
         response = client.delete(
@@ -344,3 +361,29 @@ class TestProductCRUD:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert "Product not found" in response.json()["detail"]
+
+class TestCatalogNeedsALogin:
+    """The catalog is the shop's own data: nothing of it is readable anonymously."""
+
+    @pytest.fixture
+    def urls(self, sample_product):
+        return [
+            "/api/catalog/distributors",
+            f"/api/catalog/distributors/{sample_product.distributor_id}",
+            "/api/catalog/products",
+            f"/api/catalog/products/{sample_product.id}",
+        ]
+
+    @pytest.mark.parametrize("headers, expected", [
+        ({}, status.HTTP_403_FORBIDDEN),
+        ({"Authorization": "Bearer not-a-token"}, status.HTTP_401_UNAUTHORIZED),
+    ])
+    def test_reads_are_refused_without_a_valid_login(self, client, urls, sample_product, headers, expected):
+        for url in urls:
+            response = client.get(url, headers=headers)
+            assert response.status_code == expected, url
+            assert sample_product.name not in response.text
+
+    def test_an_ordinary_account_reads_everything(self, client, urls, auth_headers):
+        for url in urls:
+            assert client.get(url, headers=auth_headers).status_code == status.HTTP_200_OK, url

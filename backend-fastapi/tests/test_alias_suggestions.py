@@ -210,14 +210,14 @@ def test_approve_updates_aliases_etag_and_phones(
     client, db_session, sample_product, auth_headers, admin_headers, broadcast
 ):
     suggestion_id = _suggest(client, auth_headers, sample_product, "ceva nou").json()["suggestion_id"]
-    etag = client.get("/api/catalog/products").headers["etag"]
+    etag = client.get("/api/catalog/products", headers=auth_headers).headers["etag"]
 
     resp = _review(client, admin_headers, suggestion_id, "approve")
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["status"] == "approved"
     assert resp.json()["product_aliases"] == "alias1, alias2, ceva nou"
 
-    fresh = client.get("/api/catalog/products", headers={"If-None-Match": etag})
+    fresh = client.get("/api/catalog/products", headers={**auth_headers, "If-None-Match": etag})
     assert fresh.status_code == status.HTTP_200_OK
     assert fresh.headers["etag"] != etag
     broadcast.assert_awaited_once_with({

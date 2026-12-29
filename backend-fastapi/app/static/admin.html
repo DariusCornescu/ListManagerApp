@@ -1109,7 +1109,7 @@
       try {
         const [page, dr] = await Promise.all([
           apiGet("/api/admin/catalog/products?" + params),
-          fetch("/api/catalog/distributors").then(r => { if (!r.ok) throw new Error(); return r.json(); }),
+          apiGet("/api/catalog/distributors"),
         ]);
         if (request !== catalogRequest) return;   // a newer search or page already started
         if (!page.items.length && page.total > 0 && catalogOffset > 0) {

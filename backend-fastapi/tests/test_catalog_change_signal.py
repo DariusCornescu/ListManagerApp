@@ -25,7 +25,14 @@ def broadcast():
         yield mocked
 
 
+@pytest.fixture
+def signed_in(client, auth_headers):
+    """Catalog reads need an account; a test's own headers still take precedence."""
+    client.headers.update(auth_headers)
+
+
 @pytest.mark.parametrize("url", LISTS)
+@pytest.mark.usefixtures("signed_in")
 class TestConditionalLists:
     def test_list_carries_an_etag(self, client, sample_product, url):
         resp = client.get(url)
@@ -53,6 +60,7 @@ class TestConditionalLists:
             assert resp.status_code == status.HTTP_304_NOT_MODIFIED, header
 
 
+@pytest.mark.usefixtures("signed_in")
 def test_product_etag_changes_with_the_catalog(client, db_session, sample_product):
     before = client.get("/api/catalog/products").headers["etag"]
 
@@ -66,6 +74,7 @@ def test_product_etag_changes_with_the_catalog(client, db_session, sample_produc
     assert client.get("/api/catalog/products").headers["etag"] != after_edit
 
 
+@pytest.mark.usefixtures("signed_in")
 def test_product_etag_ignores_price_so_it_cannot_reveal_it(client, db_session, sample_product):
     before = client.get("/api/catalog/products").headers["etag"]
     sample_product.price = 999
@@ -73,6 +82,7 @@ def test_product_etag_ignores_price_so_it_cannot_reveal_it(client, db_session, s
     assert client.get("/api/catalog/products").headers["etag"] == before
 
 
+@pytest.mark.usefixtures("signed_in")
 def test_distributor_etag_changes_with_the_list(client, db_session, sample_distributor):
     before = client.get("/api/catalog/distributors").headers["etag"]
     db_session.add(models.Distributor(distributor_name="Furnizor nou"))
@@ -80,6 +90,7 @@ def test_distributor_etag_changes_with_the_list(client, db_session, sample_distr
     assert client.get("/api/catalog/distributors").headers["etag"] != before
 
 
+@pytest.mark.usefixtures("signed_in")
 def test_order_is_stable_after_a_row_is_updated(client, db_session, sample_distributor):
     rows = [models.Product(name=f"P{i}", distributor_id=sample_distributor.id) for i in range(3)]
     db_session.add_all(rows)
@@ -88,12 +99,14 @@ def test_order_is_stable_after_a_row_is_updated(client, db_session, sample_distr
     assert ids == sorted(ids)
 
 
+@pytest.mark.usefixtures("signed_in")
 def test_search_still_filters_and_hides_price(client, sample_product):
     resp = client.get("/api/catalog/products", params={"search": sample_product.name})
     assert [p["id"] for p in resp.json()] == [sample_product.id]
     assert "price" not in resp.json()[0]
 
 
+@pytest.mark.usefixtures("signed_in")
 def test_large_list_is_compressed_for_clients_that_accept_it(client, db_session, sample_distributor):
     db_session.add_all(
         models.Product(name=f"Produs lung {i:04d}", distributor_id=sample_distributor.id)

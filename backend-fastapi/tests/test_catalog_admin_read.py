@@ -37,22 +37,24 @@ def many_products(db_session, sample_distributor):
     return sorted(names)
 
 
-class TestPublicResponsesHidePrices:
-    def test_list_has_no_price_without_login(self, client, priced_product):
+class TestCatalogResponsesHidePrices:
+    """The catalog that phones read, with an ordinary account."""
+
+    @pytest.fixture(autouse=True)
+    def signed_in(self, client, auth_headers):
+        client.headers.update(auth_headers)
+
+    def test_list_has_no_price(self, client, priced_product):
         resp = client.get("/api/catalog/products")
         assert resp.status_code == status.HTTP_200_OK
         row = next(p for p in resp.json() if p["id"] == priced_product.id)
         assert "price" not in row
         assert SECRET_PRICE_TEXT not in resp.text
 
-    def test_single_product_has_no_price_without_login(self, client, priced_product):
+    def test_single_product_has_no_price(self, client, priced_product):
         resp = client.get(f"/api/catalog/products/{priced_product.id}")
         assert resp.status_code == status.HTTP_200_OK
         assert "price" not in resp.json()
-        assert SECRET_PRICE_TEXT not in resp.text
-
-    def test_logged_in_user_gets_no_price_either(self, client, priced_product, auth_headers):
-        resp = client.get("/api/catalog/products", headers=auth_headers)
         assert SECRET_PRICE_TEXT not in resp.text
 
     def test_search_has_no_price(self, client, priced_product):
