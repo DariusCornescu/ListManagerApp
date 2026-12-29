@@ -101,6 +101,18 @@ fun AccountScreen(
         }
     }
 
+    // An account made with Google has no password, so Google says who is changing it.
+    fun saveConfirmedByGoogle(input: ProfileInput, newPassword: String) {
+        scope.launch {
+            when (val token = GoogleCredentials.requestIdToken(context)) {
+                is GoogleToken.Received ->
+                    viewModel.updateProfile(input, newPassword, googleIdToken = token.idToken)
+                is GoogleToken.Unavailable -> googleViewModel.showMessage(token.message)
+                GoogleToken.Cancelled -> Unit
+            }
+        }
+    }
+
     LaunchedEffect(uiState.profileMessage) {
         uiState.profileMessage?.let {
             snackbarHostState.showSnackbar(it)
@@ -204,17 +216,24 @@ fun AccountScreen(
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
+            val saved = ProfileInput(
+                email = uiState.email ?: "",
+                fullName = uiState.fullName ?: "",
+                company = uiState.company ?: "",
+                address = uiState.address ?: "",
+            )
+            val hasPassword = google.link?.has_password != false
             EditProfileContent(
-                current = ProfileInput(
-                    email = uiState.email ?: "",
-                    fullName = uiState.fullName ?: "",
-                    company = uiState.company ?: "",
-                    address = uiState.address ?: "",
-                ),
+                current = saved,
                 isSaving = uiState.isSavingProfile,
+                hasPassword = hasPassword,
                 onDismiss = { showEditSheet = false },
-                onConfirm = { input, newPassword ->
-                    viewModel.updateProfile(input, newPassword)
+                onConfirm = { input, newPassword, currentPassword ->
+                    if (!hasPassword && input.changesAccess(saved, newPassword)) {
+                        saveConfirmedByGoogle(input, newPassword)
+                    } else {
+                        viewModel.updateProfile(input, newPassword, currentPassword)
+                    }
                     showEditSheet = false
                 },
             )
@@ -452,7 +471,8 @@ internal fun EditProfileContent(
     current: ProfileInput,
     isSaving: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (input: ProfileInput, newPassword: String) -> Unit,
+    onConfirm: (input: ProfileInput, newPassword: String, currentPassword: String) -> Unit,
+    hasPassword: Boolean = true,
 ) {
     var fullName by remember { mutableStateOf(current.fullName) }
     var company by remember { mutableStateOf(current.company) }
@@ -460,7 +480,11 @@ internal fun EditProfileContent(
     var email by remember { mutableStateOf(current.email) }
     var newPassword by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var currentPassword by remember { mutableStateOf("") }
     val shape = RoundedCornerShape(16.dp)
+    val input = ProfileInput(email, fullName, company, address)
+    val changesAccess = input.changesAccess(current, newPassword)
+    val asksCurrentPassword = changesAccess && hasPassword
 
     SheetBody(Modifier.verticalScroll(rememberScrollState())) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -521,11 +545,31 @@ internal fun EditProfileContent(
                 enabled = !isSaving,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (asksCurrentPassword) {
+                OutlinedTextField(
+                    value = currentPassword,
+                    onValueChange = { currentPassword = it },
+                    label = { Text("Parola actuală *") },
+                    supportingText = { Text("Necesară ca să schimbi emailul sau parola.") },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    shape = shape,
+                    enabled = !isSaving,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else if (changesAccess) {
+                Text(
+                    "La salvare confirmi cu contul tău Google.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 AppPrimaryButton(
                     text = "Salvează",
-                    onClick = { onConfirm(ProfileInput(email, fullName, company, address), newPassword) },
-                    enabled = email.isNotBlank(),
+                    onClick = { onConfirm(input, newPassword, if (asksCurrentPassword) currentPassword else "") },
+                    enabled = email.isNotBlank() && (!asksCurrentPassword || currentPassword.isNotEmpty()),
                     loading = isSaving,
                 )
                 AppSecondaryButton("Anulează", onDismiss)

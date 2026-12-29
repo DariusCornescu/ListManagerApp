@@ -35,7 +35,7 @@ suspend fun <T> googleCall(call: suspend () -> Response<T>): GoogleOutcome<T> = 
 }
 
 /** The server sends `{"detail": {"code": …}}`; validation errors and proxies send something else. */
-private fun errorCode(body: String?): String? = runCatching {
+internal fun errorCode(body: String?): String? = runCatching {
     JsonParser.parseString(body).asJsonObject.getAsJsonObject("detail").get("code").asString
 }.getOrNull()
 

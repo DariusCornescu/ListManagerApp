@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from .. import auth_events, models, schemas
 from ..auth import (
     BCRYPT_MAX_PASSWORD_LENGTH,
+    UNUSABLE_PASSWORD,
     create_user_access_token,
     get_current_user,
     get_password_hash,
@@ -17,6 +18,7 @@ from ..auth import (
 from ..database import get_db
 from ..limiting import limiter
 from ..websocket_manager import manager
+from .google_auth import confirm_google_account
 
 
 router = APIRouter()
@@ -198,7 +200,33 @@ def get_current_user_info(current_user: models.User = Depends(get_current_user))
     return current_user
 
 
+def _confirm_owner(
+    user: models.User, data: schemas.UserUpdate, db: Session, request: Request
+) -> None:
+    """Changing who can open an account takes more than a phone that is signed in to it.
+
+    Refusals are 400, because the app reads 401 and 403 as an expired login.
+    """
+    if user.hashed_password == UNUSABLE_PASSWORD:
+        confirm_google_account(user, data.google_id_token, db)
+        return
+    if not data.current_password:
+        raise HTTPException(status_code=400, detail={
+            "code": "current_password_required", "message": "Enter the current password",
+        })
+    if not verify_password(data.current_password, user.hashed_password):
+        auth_events.record(
+            db, auth_events.LOGIN_FAILED, user_id=user.id, reason="wrong_password",
+            request=request,
+        )
+        db.commit()
+        raise HTTPException(status_code=400, detail={
+            "code": "wrong_password", "message": "Incorrect current password",
+        })
+
+
 @router.put("/api/auth/me", response_model=schemas.UserDTO)
+@limiter.limit("10/minute")
 async def update_current_user_info(
     request: Request,
     update_data: schemas.UserUpdate,
@@ -208,7 +236,18 @@ async def update_current_user_info(
     """
     Update current user's email and/or password
     Protected endpoint - requires authentication
+
+    Changing the email or the password also needs `current_password`, or `google_id_token`
+    for an account without a password.
     """
+    changes_email = (
+        update_data.email is not None
+        and update_data.email.casefold() != current_user.email.casefold()
+    )
+    # Before anything is looked up or changed, so a refusal tells nothing about other accounts.
+    if changes_email or update_data.password is not None:
+        _confirm_owner(current_user, update_data, db, request)
+
     # Update email if provided (uniqueness check; format validated by EmailStr)
     if update_data.email is not None and update_data.email != current_user.email:
         existing_email = db.query(models.User).filter(

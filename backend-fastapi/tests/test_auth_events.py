@@ -103,7 +103,8 @@ def test_logout_all_and_password_change_are_recorded(client, db_session, sample_
     assert _events(db_session, event_type="logout_all")[0].user_id == sample_user.id
 
     headers = {"Authorization": f"Bearer {_login(client).json()['access_token']}"}
-    response = client.put("/api/auth/me", json={"password": "a-new-password"}, headers=headers)
+    change = {"password": "a-new-password", "current_password": "password123"}
+    response = client.put("/api/auth/me", json=change, headers=headers)
     assert response.status_code == status.HTTP_200_OK
     assert _events(db_session, event_type="password_changed")[0].user_id == sample_user.id
 

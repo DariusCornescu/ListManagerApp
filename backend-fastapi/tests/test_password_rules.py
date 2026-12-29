@@ -23,7 +23,8 @@ def test_a_short_password_is_refused_at_sign_up(client, password):
 def test_a_refused_password_change_changes_nothing(
     client, auth_headers, sample_user, db_session, password, status
 ):
-    response = client.put("/api/auth/me", json={"password": password}, headers=auth_headers)
+    change = {"password": password, "current_password": "password123"}
+    response = client.put("/api/auth/me", json=change, headers=auth_headers)
 
     assert response.status_code == status
     db_session.refresh(sample_user)

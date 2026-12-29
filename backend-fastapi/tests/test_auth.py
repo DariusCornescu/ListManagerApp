@@ -140,7 +140,8 @@ class TestAuthenticatedEndpoints:
         """Test updating current user's email and password with valid token"""
         update_data = {
             "email": "updated@example.com",
-            "password": "newsecurepass456"
+            "password": "newsecurepass456",
+            "current_password": "password123",
         }
         response = client.put("/api/auth/me", json=update_data, headers=auth_headers)
 

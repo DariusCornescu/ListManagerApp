@@ -173,28 +173,73 @@ class AccountAndTeamsUiTest {
         assertEquals("Membru", teamRoleLabel("member"))
     }
 
-    @Test fun editProfile_needsAnEmail_andPassesTheChanges() {
-        var saved: Pair<ProfileInput, String>? = null
+    private var saved: Triple<ProfileInput, String, String>? = null
+
+    private fun editProfile(hasPassword: Boolean = true) {
         rule.setContent {
             Page {
                 EditProfileContent(
                     current = ProfileInput("ion@example.com", "Ion", "", ""),
                     isSaving = false,
                     onDismiss = {},
-                    onConfirm = { input, password -> saved = input to password },
+                    onConfirm = { input, password, current -> saved = Triple(input, password, current) },
+                    hasPassword = hasPassword,
                 )
             }
         }
+    }
+
+    private fun field(text: String) = hasSetTextAction() and hasText(text)
+
+    @Test fun editProfile_needsAnEmail_andPassesTheChanges() {
+        editProfile()
 
         shoot("account-edit")
         val email = hasSetTextAction() and hasText("ion@example.com")
         rule.onNode(email).performTextReplacement(" ")
         rule.onNodeWithText("Salvează").assertIsNotEnabled()
-        rule.onNode(hasSetTextAction() and hasText(" ")).performTextReplacement("nou@example.com")
+        rule.onNode(field(" ")).performTextReplacement("nou@example.com")
+        rule.onNodeWithText("Salvează").assertIsNotEnabled()
+        rule.onNode(field("Parola actuală *")).performScrollTo().performTextInput("veche")
         rule.onNodeWithText("Salvează").assertIsEnabled().performClick()
 
         assertEquals("nou@example.com", saved?.first?.email)
         assertEquals("", saved?.second)
+        assertEquals("veche", saved?.third)
+    }
+
+    @Test fun editProfile_asksForNoPassword_whenOnlyTheProfileChanges() {
+        editProfile()
+
+        rule.onNode(field("Ion")).performTextReplacement("Ion Popescu")
+        rule.onNodeWithText("Parola actuală *").assertDoesNotExist()
+        rule.onNodeWithText("Salvează").performScrollTo().assertIsEnabled().performClick()
+
+        assertEquals("" to "", saved?.second to saved?.third)
+    }
+
+    @Test fun editProfile_asksForTheCurrentPassword_beforeANewOne() {
+        editProfile()
+
+        rule.onNode(field("Parolă nouă (opțional)")).performScrollTo().performTextInput("parola-noua")
+        shoot("account-edit-current-password")
+        rule.onNodeWithText("Salvează").performScrollTo().assertIsNotEnabled()
+        rule.onNode(field("Parola actuală *")).performScrollTo().performTextInput("veche")
+        rule.onNodeWithText("Salvează").performScrollTo().assertIsEnabled().performClick()
+
+        assertEquals("parola-noua" to "veche", saved?.second to saved?.third)
+    }
+
+    @Test fun editProfile_withoutAPassword_saysGoogleConfirms() {
+        editProfile(hasPassword = false)
+
+        rule.onNode(field("Parolă nouă (opțional)")).performScrollTo().performTextInput("parola-noua")
+        rule.onNodeWithText("La salvare confirmi cu contul tău Google.").performScrollTo()
+        shoot("account-edit-google")
+        rule.onNodeWithText("Parola actuală *").assertDoesNotExist()
+        rule.onNodeWithText("Salvează").performScrollTo().assertIsEnabled().performClick()
+
+        assertEquals("parola-noua" to "", saved?.second to saved?.third)
     }
 
     // ---------- Menu ----------

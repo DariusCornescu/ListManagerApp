@@ -126,7 +126,7 @@ def test_a_password_change_closes_sockets_but_an_email_change_does_not(client, s
         client.put(
             "/api/auth/me",
             headers=_bearer(tokens["access_token"]),
-            json={"email": "changed@example.com"},
+            json={"email": "changed@example.com", "current_password": "password123"},
         )
     close.assert_not_awaited()
 
@@ -134,7 +134,7 @@ def test_a_password_change_closes_sockets_but_an_email_change_does_not(client, s
         client.put(
             "/api/auth/me",
             headers=_bearer(tokens["access_token"]),
-            json={"password": "another-password-789"},
+            json={"password": "another-password-789", "current_password": "password123"},
         )
     close.assert_awaited_once_with(sample_user.id)
 
@@ -233,7 +233,7 @@ def test_password_change_revokes_existing_tokens(client, sample_user):
     response = client.put(
         "/api/auth/me",
         headers=_bearer(tokens["access_token"]),
-        json={"password": "a-new-password-456"},
+        json={"password": "a-new-password-456", "current_password": "password123"},
     )
     assert response.status_code == 200
 
@@ -252,7 +252,7 @@ def test_email_change_keeps_existing_tokens(client, sample_user):
     assert client.put(
         "/api/auth/me",
         headers=_bearer(tokens["access_token"]),
-        json={"email": "changed@example.com"},
+        json={"email": "changed@example.com", "current_password": "password123"},
     ).status_code == 200
     assert _me_status(client, tokens["access_token"]) == 200
 
