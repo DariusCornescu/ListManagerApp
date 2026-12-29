@@ -47,8 +47,8 @@ PowerShell on Windows. Run each from its own subdirectory.
 - Auth: JWT (HS256, `python-jose`) via `Authorization: Bearer` header; passwords hashed
   with `bcrypt`; roles `USER` / `ADMIN`. Token expiry 24h (`ACCESS_TOKEN_EXPIRE_MINUTES`),
   with rotating refresh tokens and revocation (`token_version`, `/api/auth/refresh`). `SECRET_KEY` from env with an **insecure dev fallback** in
-  `app/auth.py`. Several catalog/distributor/product endpoints are deliberately
-  unauthenticated ("no auth required for demo") — see `app/main.py`.
+  `app/auth.py`. Catalog reads need a signed-in account and catalog writes need the
+  `ADMIN` role — see `app/routers/catalog.py`.
 - Sessions model: **one global shared session at a time** (`GlobalSession` +
   `GlobalSessionItem` in `app/models.py`), not per-user. No ownership/team concept exists.
 - Sync mechanism today: real-time fan-out over WebSocket (`/ws?token=<jwt>`,

@@ -5,6 +5,27 @@ Newest entries on top.
 
 ---
 
+## 2026-12-30 - Server: the catalog needs a login
+
+**Changed** (`sec/catalog-login`)
+- The four catalog reads (`GET /api/catalog/distributors`, `/distributors/{id}`, `/products`,
+  `/products/{id}`) now need a signed-in account. Before, anyone could read the whole catalog.
+  Purchase prices were already hidden.
+- The admin page sends its token when it loads the distributors.
+
+**Migration note (breaking for anonymous callers)**
+- Without a token the reads answer 403; with a bad or expired one, 401. The app already sends
+  its token and downloads the catalog after sign-in, so installed apps need no update. Any
+  other script that reads the catalog has to sign in first.
+
+**Open**
+- Registration stays open, so anyone who makes an account can still read the catalog.
+- From EX-186, still to do: the current password for password and email changes, the
+  `admin123` default in `app/init_db.py`, and `pytest` in the production requirements.
+  "Online now" stays as it is until the shop accounts are in a team.
+
+---
+
 ## 2026-12-30 - Phone: the recognizer gets the catalog's words
 
 **Changed** (`feat/voice-catalog-words`)
