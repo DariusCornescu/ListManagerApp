@@ -155,7 +155,7 @@ your backend (`http://10.0.2.2:8000/` from the emulator). Details are in
 
 | Part | Command | What runs |
 | --- | --- | --- |
-| Backend | `cd backend-fastapi; pytest -q` | API, auth, sync idempotency and convergence, migrations, WebSocket scoping |
+| Backend | `cd backend-fastapi; pip install -r requirements-dev.txt; pytest -q` | API, auth, sync idempotency and convergence, migrations, WebSocket scoping |
 | Android, JVM | `cd android-native; .\gradlew testDebugUnitTest` | Unit tests, Robolectric Compose UI tests, the voice matching benchmark |
 | Android, device or emulator | `cd android-native; .\gradlew connectedPreviewAndroidTest` | Instrumented tests |
 
