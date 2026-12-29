@@ -8,6 +8,11 @@ data class ProductCreate( val name: String, val distributor_id: Long, val aliase
 data class LoginRequest( val username: String, val password: String )
 data class LoginResponse( val access_token: String, val token_type: String, val refresh_token: String? = null )
 data class RefreshTokenRequest( val refresh_token: String )
+/** [password] goes only after the server answered that an account with this email exists. */
+data class GoogleSignInRequest( val id_token: String, val password: String? = null )
+data class GoogleSignInResponse( val access_token: String, val token_type: String, val refresh_token: String, val username: String, val created: Boolean )
+data class GoogleLinkRequest( val id_token: String, val password: String )
+data class GoogleLinkDTO( val available: Boolean, val linked: Boolean, val email: String?, val has_password: Boolean )
 data class UpdateUserRequest( val email: String? = null, val password: String? = null, val full_name: String? = null, val company: String? = null, val address: String? = null )
 data class GlobalSessionDTO( val id: Long, val name: String, val is_active: Boolean, val created_at: String, val completed_at: String?, val version: Int, val owner_user_id: Long?, val team_id: Long?, val client_uuid: String? = null )
 data class GlobalSessionItemDTO( val id: Long, val session_id: Long, val product_id: Long, val quantity: Int, val version: Int, val created_at: String, val updated_at: String, val product_name: String?, val distributor_name: String?)

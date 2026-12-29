@@ -30,6 +30,9 @@ import com.darius.listmanager.ui.components.BannerTone
 import com.darius.listmanager.ui.components.StatusBanner
 import com.darius.listmanager.ui.theme.AppTextStyles
 import com.darius.listmanager.ui.viewmodel.AuthViewModel
+import com.darius.listmanager.util.GoogleCredentials
+import com.darius.listmanager.util.GoogleToken
+import kotlinx.coroutines.launch
 
 internal fun isAuthSubmitEnabled(
     isRegisterMode: Boolean,
@@ -55,6 +58,22 @@ fun LoginScreen(
     var hasNavigated by remember { mutableStateOf(false) }
     val webSocketService = remember { WebSocketService.getInstance() }
     val syncService = remember { SyncService(context) }
+    val scope = rememberCoroutineScope()
+    var choosingAccount by remember { mutableStateOf(false) }
+    val awaitingToken = uiState.googleTokenAwaitingPassword
+
+    fun continueWithGoogle() {
+        choosingAccount = true
+        viewModel.clearError()
+        scope.launch {
+            when (val token = GoogleCredentials.requestIdToken(context)) {
+                is GoogleToken.Received -> viewModel.loginWithGoogle(token.idToken)
+                is GoogleToken.Unavailable -> viewModel.showError(token.message)
+                GoogleToken.Cancelled -> Unit
+            }
+            choosingAccount = false
+        }
+    }
 
     // Navigate on successful login and connect WebSocket
     LaunchedEffect(uiState.isLoggedIn) {
@@ -77,13 +96,27 @@ fun LoginScreen(
     ) { padding ->
         LoginContent(
             isLoading = uiState.isLoading,
-            error = uiState.error,
+            // While the password sheet is open, the error is shown there.
+            error = uiState.error.takeIf { awaitingToken == null },
             registrationSuccess = uiState.registrationSuccess,
             onLogin = viewModel::login,
             onRegister = viewModel::register,
             onClearError = viewModel::clearError,
             onContinueOffline = onLoginSuccess,
+            onGoogle = if (GoogleCredentials.isSetUp) ::continueWithGoogle else null,
+            googleEnabled = !choosingAccount && !uiState.isLoading,
             modifier = Modifier.padding(padding),
+        )
+    }
+
+    if (awaitingToken != null) {
+        GooglePasswordSheet(
+            title = "Conectează contul existent",
+            message = "Există deja un cont cu acest email. Scrie parola lui o singură dată ca să-l legi de Google.",
+            busy = uiState.isLoading,
+            error = uiState.error,
+            onConfirm = { viewModel.loginWithGoogle(awaitingToken, it) },
+            onDismiss = viewModel::cancelGooglePassword,
         )
     }
 }
@@ -98,6 +131,9 @@ internal fun LoginContent(
     onClearError: () -> Unit,
     onContinueOffline: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Null hides the Google button. */
+    onGoogle: (() -> Unit)? = null,
+    googleEnabled: Boolean = true,
 ) {
     val focusManager = LocalFocusManager.current
     val scheme = MaterialTheme.colorScheme
@@ -239,6 +275,11 @@ internal fun LoginContent(
             loading = isLoading,
             enabled = isAuthSubmitEnabled(isRegisterMode, username, email, password, confirmPassword),
         )
+
+        if (onGoogle != null) {
+            Spacer(Modifier.height(10.dp))
+            GoogleButton("Continuă cu Google", onGoogle, enabled = googleEnabled)
+        }
 
         Spacer(Modifier.height(6.dp))
 
