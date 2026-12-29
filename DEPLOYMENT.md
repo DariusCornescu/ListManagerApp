@@ -149,9 +149,9 @@ later locks out the people who only use Google and never set a password.
 ### One-time setup
 In Google Cloud console, in the same project as Firebase:
 1. **Google Auth Platform** (the consent screen): app name, support email, audience
-   **External**, and only the basic `email`, `profile` and `openid` scopes. Then set the
-   publishing status to **In production**; while it says **Testing**, only the listed test users
-   can sign in.
+   **External**, and only the basic `email`, `profile` and `openid` scopes. The publishing status
+   can stay **Testing**: while only those scopes are asked for, Google lets people in who are not
+   listed as test users. **In production** also needs a home page and a privacy policy address.
 2. **Clients, Create client, Android**: package `com.darius.listmanager.v2` and the SHA-1 of the
    release key's certificate. Each "Release: Android distribute" run prints it. Google uses this
    client to recognize the app; its ID is not needed anywhere.
