@@ -5,6 +5,26 @@ Newest entries on top.
 
 ---
 
+## 2026-12-30 - Server and phone: email and password need proof
+
+**Changed** (`sec/current-password`)
+- `PUT /api/auth/me` changes the email or the password only with `current_password`. An account
+  made with Google, which has no password, sends `google_id_token` from the connected Google
+  account. Before, a signed-in phone or a stolen token was enough to take the account over.
+- Refusals answer 400 with a `code`, so no app reads them as an expired login. The route allows
+  10 requests a minute from one address.
+- The app's profile dialog asks for the current password, or asks Google, only when the email or
+  the password changes.
+
+**Migration note (breaking for installed apps)**
+- An app without this change can still save the profile, but its email and password changes are
+  refused ("Date invalide"). It needs the next build. Build it right after the server deploys.
+
+**Not checked**
+- The Google confirmation on a real phone.
+
+---
+
 ## 2026-12-30 - Server: the catalog needs a login
 
 **Changed** (`sec/catalog-login`)
