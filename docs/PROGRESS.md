@@ -5,6 +5,27 @@ Newest entries on top.
 
 ---
 
+## 2026-12-30 - Phone: a count said after its product
+
+**Changed** (`fix/spoken-counts`)
+- A count said after a product went to the next one: in "pâine 2 bucăți lapte 3 bucăți" the
+  bread got one, the milk got the bread's two, and the three was left over. A phrase that opens with a product and ends with a count now
+  gives each count to the product before it. A phrase that opens with a count is cut as before.
+- A trailing "4 bucăți" is no longer read as part of a product's name, unless that product is
+  sold as "4 buc".
+
+**Checked**
+- Against the real catalog (3,172 products, kept outside the repository), before and after:
+  `docs/VOICE-BENCHMARK.md`, "Counts said after the product".
+
+**Next**
+- Most of what is still lost is lost by speech recognition. Try
+  `RecognizerIntent.EXTRA_BIASING_STRINGS` (Android 13+) with the catalog's words on a shop
+  phone, and record about 100 phrases there to compare recognizers.
+- Known: a name that starts with "set" or "cod" can be cut after that first word.
+
+---
+
 ## 2026-12-29 - Phone: continue with Google
 
 **Changed** (`feat/google-sign-in-app`)

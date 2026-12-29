@@ -134,6 +134,9 @@ class ResolveSpokenProductUseCase(
                         matchOf(rest)?.product?.product?.id == product.product.id
                 },
                 isOneProduct = { window -> AutoAddPolicy.isInOneProduct(window, catalog) },
+                namesAPack = { window, count ->
+                    matchOf(window)?.product?.product?.name?.let { AutoAddPolicy.isSoldAs(it, count) } == true
+                },
             ) { window ->
                 matchOf(window)?.score ?: 0.0
             }.ifEmpty { whole }

@@ -72,6 +72,11 @@ internal class PipelineHarness(products: List<ProductEntity>) : AutoCloseable {
         }
     }
 
+    /** The count the home screen would read for each part of [utterance]. */
+    fun quantities(utterance: String): List<Int> = runBlocking {
+        list.resolveMultiple(utterance).map { (segment, _) -> SpokenQuantity.from(segment) }
+    }
+
     /** Dictation of one inventory line. */
     fun inventory(line: String): List<Heard> = runBlocking {
         inventory(listOf(line)) {}.map { row ->

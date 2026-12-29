@@ -17,6 +17,11 @@ internal object AutoAddPolicy {
 
     private const val THRESHOLD = 0.82
 
+    /** Whether [name] says it holds [count] pieces: "Pensule set 4 buc" and "4". */
+    fun isSoldAs(name: String, count: String): Boolean =
+        Regex("(?<![\\d.x])${Regex.escape(count)}\\s*(buc|bucati|bucata|cutii|cutie|bax|baxuri|sticle)\\b")
+            .containsMatchIn(TextNorm.normalize(name))
+
     /** Enough for the only product with every word said: long names score low. */
     private const val ONLY_COMPLETE_THRESHOLD = 0.60
 

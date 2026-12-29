@@ -287,6 +287,27 @@ After the December 2026 changes (`AutoAddPolicy`, phrase cutting, decimal commas
   another length. Nothing in the phrase tells them apart.
 - An inventory line counted as lost keeps the spoken words, to be linked by hand.
 
+### Counts said after the product
+
+Phrases made from the 3,172-product catalog of December 2026, with the counts and extra words
+people add. "Right" means every count in the phrase was read as said.
+
+| Phrases | Right before | Right after |
+| --- | --- | --- |
+| One product, then "4 bucăți" (300) | 250 | 284 |
+| One product, then "4" (300) | 269 | 282 |
+| Two or three products, each then "4 bucăți" (80) | 0 | 62 |
+| Two or three products, each then "4" (80) | 0 | 60 |
+| Two or three products, the count before each (80) | 62 | 62 |
+
+Lists without counts are cut as before. With one letter wrong in half of the longer words, the
+kind of mistake a recognizer makes, 142 of 208 products in lists are still found, against 190
+without mistakes: recognition loses more than cutting does.
+
+**Not measured:** whether a list of the catalog's words helps recognition
+(`EXTRA_BIASING_STRINGS`). The emulator's recognizer has no Romanian pack, and it returned no
+text for synthesized audio passed as a file, in Romanian or English. It needs a real phone.
+
 **Tried and not kept:** finding products without the catalog search (FTS). Ranking the whole
 catalog instead gave the same accuracy: of the 300 misheard phrases it found one more product and
 lost another. For phrases with several products it took 142 ms instead of 52 ms on a desktop JVM.
