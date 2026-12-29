@@ -159,6 +159,12 @@ In Google Cloud console, in the same project as Firebase:
    ID (`...apps.googleusercontent.com`). It is not a secret. The client secret is not used.
 4. In the Render dashboard, `listmanager-api`, Environment, set `GOOGLE_CLIENT_ID` to that ID.
 
+### The app
+The app is built with the Web client ID in `android-native/app/build.gradle.kts`. Set
+`LISTMANAGER_GOOGLE_CLIENT_ID` to build with another one; it must equal the server's
+`GOOGLE_CLIENT_ID`. Google recognizes only the release build sent to phones: the preview build has
+another package and key, and would need its own Android client.
+
 ### How accounts are matched
 - Google's permanent account id decides which account opens, never the email.
 - A Google account seen for the first time makes a new account, unless an account with that email

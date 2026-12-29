@@ -84,6 +84,13 @@ android {
         buildConfigField("String", "FIREBASE_API_KEY", "\"${firebase["LISTMANAGER_FIREBASE_API_KEY"].orEmpty()}\"")
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${firebase["LISTMANAGER_FIREBASE_PROJECT_ID"].orEmpty()}\"")
 
+        // The OAuth "Web application" client ID, not a secret: Google issues the ID token for it,
+        // and the server accepts only tokens issued for it. It must equal the server's
+        // GOOGLE_CLIENT_ID.
+        val googleClientId = setting("LISTMANAGER_GOOGLE_CLIENT_ID")
+            ?: "971486621873-u8b7oj3512aou6m6vsphcmre2je9tf26.apps.googleusercontent.com"
+        buildConfigField("String", "GOOGLE_CLIENT_ID", "\"$googleClientId\"")
+
         // App label; the "preview" build type overrides it so side-by-side
         // installs are distinguishable on the launcher.
         manifestPlaceholders["appLabel"] = "List Manager"
@@ -190,6 +197,11 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("androidx.lifecycle:lifecycle-process:2.9.4")
+
+    // Sign in with Google: the account picker, and reading the ID token it returns.
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 
     // Retrofit for API calls
     implementation("com.squareup.retrofit2:retrofit:2.9.0")

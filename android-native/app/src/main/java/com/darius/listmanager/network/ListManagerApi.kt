@@ -72,6 +72,18 @@ interface ListManagerApi {
     @POST("/api/auth/register")
     suspend fun register(@Body request: RegisterRequest): Response<RegisterResponse>
     
+    @POST("/api/auth/google")
+    suspend fun signInWithGoogle(@Body request: GoogleSignInRequest): Response<GoogleSignInResponse>
+
+    @GET("/api/auth/me/google")
+    suspend fun getGoogleLink(): Response<GoogleLinkDTO>
+
+    @POST("/api/auth/me/google")
+    suspend fun linkGoogle(@Body request: GoogleLinkRequest): Response<GoogleLinkDTO>
+
+    @DELETE("/api/auth/me/google")
+    suspend fun unlinkGoogle(): Response<GoogleLinkDTO>
+
     @GET("/api/auth/me")
     suspend fun getCurrentUser(): Response<UserDTO>
     

@@ -56,6 +56,10 @@ class FakeListManagerApi : ListManagerApi {
     override suspend fun deleteInventoryItem(inventoryId: Long, itemUuid: String): Response<okhttp3.ResponseBody> = offline()
     override suspend fun clearInventory(inventoryId: Long, request: InventoryClearRequest): Response<okhttp3.ResponseBody> = offline()
     override suspend fun register(request: RegisterRequest): Response<RegisterResponse> = offline()
+    override suspend fun signInWithGoogle(request: GoogleSignInRequest): Response<GoogleSignInResponse> = offline()
+    override suspend fun getGoogleLink(): Response<GoogleLinkDTO> = offline()
+    override suspend fun linkGoogle(request: GoogleLinkRequest): Response<GoogleLinkDTO> = offline()
+    override suspend fun unlinkGoogle(): Response<GoogleLinkDTO> = offline()
     override suspend fun getCurrentUser(): Response<UserDTO> = offline()
     override suspend fun updateCurrentUser(request: UpdateUserRequest): Response<UserDTO> = offline()
 

@@ -8,6 +8,10 @@ import com.darius.listmanager.data.repository.AuthState
 import com.darius.listmanager.data.websocket.WebSocketService
 import com.darius.listmanager.data.workspace.WorkspaceManager
 import com.darius.listmanager.network.DeviceLogin
+import com.darius.listmanager.network.GoogleOutcome
+import com.darius.listmanager.network.GoogleSignInRequest
+import com.darius.listmanager.network.googleCall
+import com.darius.listmanager.util.GoogleCredentials
 import com.darius.listmanager.network.PasswordChange
 import com.darius.listmanager.network.RefreshTokenRequest
 import com.darius.listmanager.network.RetrofitClient
@@ -32,6 +36,8 @@ data class AuthUiState(
     val role: String? = null,
     val error: String? = null,
     val registrationSuccess: Boolean = false,
+    /** A Google ID token waiting for the password of the account that has its email. */
+    val googleTokenAwaitingPassword: String? = null,
     // ===== Profile (Task 6) =====
     val isProfileLoading: Boolean = false,
     val isSavingProfile: Boolean = false,
@@ -117,34 +123,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 if (response.isSuccessful && response.body() != null) {
                     val loginResponse = response.body()!!
                     
-                    // Save token
-                    syncService.saveAuthToken(loginResponse.access_token)
-                    syncService.saveRefreshToken(loginResponse.refresh_token)
-                    syncService.clearAuthenticatedUserId()
-                    // An expired login keeps the open team, and its list shows before the server
-                    // can say that someone else has no access to it.
-                    if (getSavedUsername() != username) {
-                        WorkspaceManager.getInstance(getApplication()).fallbackToPersonal()
-                    }
-                    saveUsername(username)
-                    // A different account may be logging in — drop the previous
-                    // account's role until loadCurrentUser() confirms the new one.
-                    clearSavedRole()
-                    
-                    Log.d(TAG, "Login successful for: $username")
-
-                    // Known before the first screen opens, so nothing is saved as a guest's.
-                    AuthState.setLoggedIn(true, username, syncService.getAuthenticatedUserId())
-
-                    _uiState.value = _uiState.value.copy(
-                        isLoggedIn = true,
-                        isLoading = false,
-                        username = username,
-                        error = null
-                    )
-
-                    // Load the real account (incl. role) so role-gating works immediately.
-                    loadCurrentUser()
+                    signedIn(username, loginResponse.access_token, loginResponse.refresh_token)
                 } else {
                     val errorMsg = when (response.code()) {
                         401 -> "Utilizator sau parolă incorectă"
@@ -167,6 +146,72 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     
+    /** Starts the session of [username] on this device, however the account proved itself. */
+    private fun signedIn(username: String, accessToken: String, refreshToken: String?) {
+        syncService.saveAuthToken(accessToken)
+        syncService.saveRefreshToken(refreshToken)
+        syncService.clearAuthenticatedUserId()
+        // An expired login keeps the open team, and its list shows before the server
+        // can say that someone else has no access to it.
+        if (getSavedUsername() != username) {
+            WorkspaceManager.getInstance(getApplication()).fallbackToPersonal()
+        }
+        saveUsername(username)
+        // A different account may be logging in — drop the previous
+        // account's role until loadCurrentUser() confirms the new one.
+        clearSavedRole()
+
+        Log.d(TAG, "Login successful for: $username")
+
+        // Known before the first screen opens, so nothing is saved as a guest's.
+        AuthState.setLoggedIn(true, username, syncService.getAuthenticatedUserId())
+
+        _uiState.value = _uiState.value.copy(
+            isLoggedIn = true,
+            isLoading = false,
+            username = username,
+            error = null,
+            googleTokenAwaitingPassword = null,
+        )
+
+        // Load the real account (incl. role) so role-gating works immediately.
+        loadCurrentUser()
+    }
+
+    /** [password] is given on the second try, to connect the account that has this email. */
+    fun loginWithGoogle(idToken: String, password: String? = null) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, registrationSuccess = false)
+            val outcome = googleCall {
+                RetrofitClient.api.signInWithGoogle(GoogleSignInRequest(idToken, password))
+            }
+            when (outcome) {
+                is GoogleOutcome.Done -> outcome.value.let {
+                    signedIn(it.username, it.access_token, it.refresh_token)
+                }
+                GoogleOutcome.NeedsPassword -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    googleTokenAwaitingPassword = idToken,
+                )
+                is GoogleOutcome.Refused -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = outcome.message,
+                    // A mistyped password is tried again with the same Google account.
+                    googleTokenAwaitingPassword = idToken.takeIf { outcome.code == "wrong_password" },
+                )
+            }
+        }
+    }
+
+    fun cancelGooglePassword() {
+        if (_uiState.value.isLoading) return
+        _uiState.value = _uiState.value.copy(googleTokenAwaitingPassword = null, error = null)
+    }
+
+    fun showError(message: String) {
+        _uiState.value = _uiState.value.copy(error = message, registrationSuccess = false)
+    }
+
     fun register(username: String, password: String, email: String) {
         if (username.isBlank() || password.isBlank() || email.isBlank()) {
             _uiState.value = _uiState.value.copy(
@@ -229,6 +274,8 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         // the next login always starts in the Personal workspace.
         WorkspaceManager.getInstance(getApplication()).fallbackToPersonal()
         _uiState.value = AuthUiState()
+        // So the next "Continue with Google" asks which account, instead of reusing this one.
+        accountScope.launch { GoogleCredentials.forget(getApplication()) }
         Log.d(TAG, "User logged out")
     }
 

@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -37,9 +38,13 @@ import com.darius.listmanager.ui.components.ConfirmSheet
 import com.darius.listmanager.ui.components.SheetBody
 import com.darius.listmanager.ui.components.pressScale
 import com.darius.listmanager.ui.viewmodel.AuthViewModel
+import com.darius.listmanager.ui.viewmodel.GoogleAccountViewModel
 import com.darius.listmanager.ui.viewmodel.ProfileInput
 import com.darius.listmanager.ui.viewmodel.WorkspaceSwitcherViewModel
 import com.darius.listmanager.ui.viewmodel.workspaceOptions
+import com.darius.listmanager.util.GoogleCredentials
+import com.darius.listmanager.util.GoogleToken
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,6 +56,7 @@ fun AccountScreen(
     onManageTeams: () -> Unit = {},
     viewModel: AuthViewModel = viewModel(),
     workspaceViewModel: WorkspaceSwitcherViewModel = viewModel(),
+    googleViewModel: GoogleAccountViewModel = viewModel(),
 ) {
     var showLogoutSheet by remember { mutableStateOf(false) }
     var showEditSheet by remember { mutableStateOf(false) }
@@ -63,6 +69,36 @@ fun AccountScreen(
     // Load the real account (username/email/role) from the server
     LaunchedEffect(Unit) {
         viewModel.loadCurrentUser()
+    }
+
+    val google by googleViewModel.state.collectAsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var choosingAccount by remember { mutableStateOf(false) }
+    var showDisconnectSheet by remember { mutableStateOf(false) }
+
+    // Again after a profile save: a first password changes what can be done with Google.
+    LaunchedEffect(uiState.isSavingProfile) {
+        if (!uiState.isSavingProfile) googleViewModel.load()
+    }
+
+    LaunchedEffect(google.message) {
+        google.message?.let {
+            snackbarHostState.showSnackbar(it)
+            googleViewModel.clearMessage()
+        }
+    }
+
+    fun connectGoogle() {
+        choosingAccount = true
+        scope.launch {
+            when (val token = GoogleCredentials.requestIdToken(context)) {
+                is GoogleToken.Received -> googleViewModel.askPassword(token.idToken)
+                is GoogleToken.Unavailable -> googleViewModel.showMessage(token.message)
+                GoogleToken.Cancelled -> Unit
+            }
+            choosingAccount = false
+        }
     }
 
     LaunchedEffect(uiState.profileMessage) {
@@ -102,13 +138,29 @@ fun AccountScreen(
             },
             onManageTeams = onManageTeams,
             modifier = Modifier.padding(padding),
+            googleSection = {
+                val link = google.link
+                // Connecting needs the server set up and a client ID in this build.
+                if (link != null && (link.linked || (link.available && GoogleCredentials.isSetUp))) {
+                    GoogleAccountSection(
+                        link = link,
+                        busy = google.busy || choosingAccount,
+                        onConnect = ::connectGoogle,
+                        onDisconnect = { showDisconnectSheet = true },
+                    )
+                }
+            },
         )
     }
 
     if (showLogoutSheet) {
         ConfirmSheet(
             title = "Te deconectezi?",
-            message = "Poți reveni oricând cu utilizatorul și parola ta.",
+            message = if (google.link?.has_password == false) {
+                "Poți reveni oricând cu contul tău Google."
+            } else {
+                "Poți reveni oricând cu utilizatorul și parola ta."
+            },
             confirmLabel = "Deconectează-mă",
             onConfirm = {
                 showLogoutSheet = false
@@ -119,6 +171,30 @@ fun AccountScreen(
                 onLogout()
             },
             onDismiss = { showLogoutSheet = false },
+        )
+    }
+
+    if (showDisconnectSheet) {
+        ConfirmSheet(
+            title = "Deconectezi Google?",
+            message = "Vei intra în cont cu utilizatorul „${displayUsername.orEmpty()}” și parola ta.",
+            confirmLabel = "Deconectează",
+            onConfirm = {
+                showDisconnectSheet = false
+                googleViewModel.disconnect()
+            },
+            onDismiss = { showDisconnectSheet = false },
+        )
+    }
+
+    if (google.tokenAwaitingPassword != null) {
+        GooglePasswordSheet(
+            title = "Confirmă cu parola",
+            message = "Scrie parola contului tău ca să conectezi Google.",
+            busy = google.busy,
+            error = google.passwordError,
+            onConfirm = googleViewModel::connect,
+            onDismiss = googleViewModel::cancelPassword,
         )
     }
 
@@ -165,6 +241,7 @@ internal fun AccountContent(
     onPickWorkspace: (Workspace) -> Unit,
     onManageTeams: () -> Unit,
     modifier: Modifier = Modifier,
+    googleSection: @Composable () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(
@@ -217,12 +294,13 @@ internal fun AccountContent(
                 AccountInfoRow("Adresă", address)
             }
         }
+        googleSection()
         Spacer(Modifier.height(12.dp))
     }
 }
 
 @Composable
-private fun AccountHeading(text: String) {
+internal fun AccountHeading(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.labelLarge,

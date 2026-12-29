@@ -5,6 +5,26 @@ Newest entries on top.
 
 ---
 
+## 2026-12-29 - Phone: continue with Google
+
+**Changed** (`feat/google-sign-in-app`)
+- "Continue with Google" on the sign-in screen. When an account with that email exists, its
+  password is asked for once.
+- "My account" shows the connected Google account, and connects or disconnects it.
+- New libraries: `androidx.credentials` (with its Play services part) and `googleid`, plus one
+  shrinking rule for them.
+
+**Checked**
+- Unit and screen tests, and the shrinking check on the release APK.
+- The shrunk release on an emulator with no Google account: the button opens Google's
+  add-account screen, and backing out returns to the sign-in screen. No real account signed in.
+
+**Next**
+- Merge the server part, set `GOOGLE_CLIENT_ID` in Render, then send a build to the phones and
+  sign in with a real account.
+
+---
+
 ## 2026-12-29 - Server: sign in with Google
 
 **Changed** (`feat/google-sign-in-server`)

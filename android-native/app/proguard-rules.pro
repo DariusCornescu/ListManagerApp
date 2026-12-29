@@ -21,3 +21,8 @@
 -keep,allowshrinking,allowoptimization class retrofit2.Response
 -keep,allowshrinking,allowoptimization interface retrofit2.Call
 -keep,allowshrinking,allowoptimization class kotlin.coroutines.Continuation
+
+# Sign in with Google: Credential Manager loads its Play services provider by name, from the
+# manifest. This is the rule Google's setup guide asks for.
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }
