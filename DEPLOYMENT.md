@@ -140,6 +140,36 @@ with the release-signed one. On each phone:
 
 From then on, every new version arrives as an update.
 
+## Google sign-in
+
+People can open the app with their Google account instead of a password. It is off until the
+server has a client ID. The username and password keep working either way. Removing the client ID
+later locks out the people who only use Google and never set a password.
+
+### One-time setup
+In Google Cloud console, in the same project as Firebase:
+1. **Google Auth Platform** (the consent screen): app name, support email, audience
+   **External**, and only the basic `email`, `profile` and `openid` scopes. The publishing status
+   can stay **Testing**: while only those scopes are asked for, Google lets people in who are not
+   listed as test users. **In production** also needs a home page and a privacy policy address.
+2. **Clients, Create client, Android**: package `com.darius.listmanager.v2` and the SHA-1 of the
+   release key's certificate. Each "Release: Android distribute" run prints it. Google uses this
+   client to recognize the app; its ID is not needed anywhere.
+3. **Clients, Create client, Web application**: no origins or redirect addresses. Copy its client
+   ID (`...apps.googleusercontent.com`). It is not a secret. The client secret is not used.
+4. In the Render dashboard, `listmanager-api`, Environment, set `GOOGLE_CLIENT_ID` to that ID.
+
+### How accounts are matched
+- Google's permanent account id decides which account opens, never the email.
+- A Google account seen for the first time makes a new account, unless an account with that email
+  exists. Then its password is asked for once, because sign-up does not check who owns an email.
+  If someone else registered the address, an admin can delete that account while it is empty. An
+  account with lists or a team can't be deleted, and nothing frees its email yet.
+- Connecting Google from the profile asks for the password too. The link stays after a password
+  change; disconnect it in the profile.
+- An account made with Google has no password until the person sets one in the profile. Google can
+  be disconnected only after that.
+
 ## Verify end-to-end
 1. Log in on **two phones** with `admin` / your `ADMIN_PASSWORD`.
 2. Add a product to the session on phone A → it appears on phone B in real time (WebSocket).

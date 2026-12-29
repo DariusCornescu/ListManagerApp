@@ -136,6 +136,28 @@ class Token(BaseModel):
 class RefreshRequest(BaseModel):
     refresh_token: str = Field(max_length=128)
 
+class GoogleLinkRequest(BaseModel):
+    id_token: str = Field(min_length=1, max_length=4096)
+    password: str
+
+class GoogleSignInRequest(BaseModel):
+    id_token: str = Field(min_length=1, max_length=4096)
+    # Sent only after a 409 "account_exists", to connect that account to Google.
+    password: Optional[str] = None
+
+class GoogleSignInDTO(Token):
+    username: str
+    # True when this sign-in made the account.
+    created: bool
+
+class GoogleLinkDTO(BaseModel):
+    # False when the server has no Google client ID, so the app can hide the button.
+    available: bool
+    linked: bool
+    email: Optional[str] = None
+    # False for an account made with Google that never set a password.
+    has_password: bool
+
 class UserDTO(BaseModel):
     id: int
     username: str

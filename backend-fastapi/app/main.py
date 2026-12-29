@@ -14,7 +14,7 @@ from .config import parse_cors_origins, settings
 from .error_handlers import add_error_handlers
 from .limiting import limiter
 from .logging_setup import configure_logging
-from .routers import admin, alias_suggestions, auth, catalog, crashes, inventory, match_metrics, presence, sessions, speech, stats, teams
+from .routers import admin, alias_suggestions, auth, catalog, crashes, google_auth, inventory, match_metrics, presence, sessions, speech, stats, teams
 from .websocket_manager import manager
 
 
@@ -61,6 +61,7 @@ for router in (
     teams.router,
     stats.router,
     auth.router,
+    google_auth.router,
     catalog.router,
     sessions.router,
     crashes.router,

@@ -47,6 +47,10 @@ services:
         value: "true"
       - key: PYTHON_VERSION
         value: "3.11.9"
+      # Optional: Google sign-in. The "Web application" OAuth client ID, not a secret.
+      # See DEPLOYMENT.md, "Google sign-in". Off while unset.
+      # - key: GOOGLE_CLIENT_ID
+      #   sync: false
       # Optional: server-side speech transcription (Groq). Leave unset unless
       # you use the /api/speech/transcribe endpoint.
       # - key: GROQ_API_KEY

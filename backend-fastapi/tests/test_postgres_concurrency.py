@@ -18,8 +18,9 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
-from app import models
+from app import google_identity, models
 from app.auth import create_access_token, get_password_hash
+from app.config import settings
 from app.database import get_db
 from app.main import app
 
@@ -293,3 +294,23 @@ def test_two_writers_on_one_inventory_row_lose_nothing(postgres_api):
         item = db.get(models.InventoryItem, item_id)
     assert item.quantity == 30.0
     assert item.version == 31
+
+
+def test_simultaneous_first_google_sign_ins_make_one_account(postgres_api, monkeypatch):
+    client, session_factory, _, _ = postgres_api
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "test-client")
+    monkeypatch.setattr(
+        google_identity, "verify",
+        lambda token: google_identity.GoogleIdentity("g-1", "race@example.com", "Race"),
+    )
+
+    responses = _concurrent(
+        4, lambda _: client.post("/api/auth/google", json={"id_token": "x"})
+    )
+
+    assert [response.status_code for response in responses] == [200] * 4
+    assert {response.json()["username"] for response in responses} == {"race"}
+    assert [response.json()["created"] for response in responses].count(True) == 1
+    with session_factory() as db:
+        assert db.query(models.UserIdentity).count() == 1
+        assert db.query(models.User).filter_by(email="race@example.com").count() == 1

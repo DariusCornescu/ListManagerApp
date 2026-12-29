@@ -5,6 +5,35 @@ Newest entries on top.
 
 ---
 
+## 2026-12-29 - Server: sign in with Google
+
+**Changed** (`feat/google-sign-in-server`)
+- `POST /api/auth/google` takes the ID token the phone gets from Google, checks it with Google's
+  public keys, and answers with the app's own tokens. The first time it makes an account.
+- An account with the same email is not opened until its password is given once, because sign-up
+  never checks who owns an email.
+- `GET`, `POST` and `DELETE /api/auth/me/google` show, connect and disconnect Google from the
+  profile. Connecting asks for the password. Disconnecting is refused while there is no password.
+- New table `user_identities` (migration `cdf70cb16319`). No existing table or endpoint changed.
+- New dependency `cryptography`, which PyJWT needs to check Google's signature.
+- Off until `GOOGLE_CLIENT_ID` is set on the server. Setup: `DEPLOYMENT.md`, "Google sign-in".
+
+**Checked**
+- The backend suite, and the PostgreSQL tests with several first sign-ins at once. Google's real
+  keys were downloaded once by hand. No real Google account has signed in yet.
+- The shrunk release sent to the phones (2.0.521789, #75) was run on an emulator against a local
+  server: sign-in, live connection, list, airplane mode, PDF, and the update over the 22 November
+  version with an unsent edit all work. Real dictation and a real phone were not tried.
+
+**Next**
+- The app: "Continue with Google" on the sign-in screen and in the profile.
+- Create the two client IDs in Google Cloud and set `GOOGLE_CLIENT_ID` in Render.
+
+**Open questions**
+- Nothing frees an email that someone else registered, once that account has lists or a team.
+
+---
+
 ## 2026-12-26 - Phone: a new edit never waits for the network
 
 **Changed** (`feat/send-edits-separately`)
