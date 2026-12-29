@@ -25,12 +25,16 @@ import androidx.compose.ui.unit.dp
 import com.darius.listmanager.data.local.dao.SessionItemWithProduct
 import com.darius.listmanager.ui.theme.Motion
 
-/** Swipe left to delete. The minus button also deletes at quantity 1, for anyone who can't swipe. */
+/**
+ * [onQuantityStep] gets the step, not the new quantity: [item] may be behind while edits wait.
+ *
+ * Swipe left to delete. The minus button also deletes at quantity 1, for anyone who can't swipe.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SessionItemRow(
     item: SessionItemWithProduct,
-    onQuantityChange: (Int) -> Unit,
+    onQuantityStep: (Int) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -86,7 +90,7 @@ fun SessionItemRow(
                     AppIconButton(
                         Icons.Rounded.Remove,
                         "Scade cantitatea pentru ${item.productName}",
-                        { onQuantityChange(item.quantity - 1) },
+                        { onQuantityStep(-1) },
                         tint = scheme.onSurfaceVariant,
                     )
                 } else {
@@ -117,7 +121,7 @@ fun SessionItemRow(
                 AppIconButton(
                     Icons.Rounded.Add,
                     "Crește cantitatea pentru ${item.productName}",
-                    { onQuantityChange(item.quantity + 1) },
+                    { onQuantityStep(+1) },
                     tint = scheme.onSurfaceVariant,
                 )
             }

@@ -5,11 +5,13 @@ import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.local.entity.SessionEntity
 import com.darius.listmanager.data.model.OperationData
 import com.darius.listmanager.data.repository.AuthState
+import com.darius.listmanager.data.repository.SessionWriteCoordinator
 import com.darius.listmanager.network.CreateSessionRequest
 import com.darius.listmanager.network.ListManagerApi
 import com.darius.listmanager.network.RetrofitClient
 import com.darius.listmanager.sync.CatalogRefresher
 import java.io.IOException
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 
 /**
@@ -37,17 +39,9 @@ class WorkspaceSessionResolver(
     suspend fun resolve(workspace: Workspace): ResolveResult {
         val teamId = workspace.teamIdOrNull
         val accountUserId = currentUserId() ?: SessionEntity.GUEST_ACCOUNT_ID
-        val unfinished = database.pendingOperationDao().getUnfinishedForUser(accountUserId)
-        val decodedOps = unfinished.mapNotNull { operation ->
-            runCatching {
-                operationJson.decodeFromString<OperationData>(operation.operationData)
-            }.getOrNull()
-        }
-        val hasOfflineCreation = decodedOps.any { data ->
-            data is OperationData.CreateSession && data.teamId == teamId
-        }
-        if (hasOfflineCreation) return ResolveResult.Offline
-        val pendingCompletionIds = decodedOps
+        val openBefore = openListId(accountUserId, teamId)
+        if (createsItsOwnList(accountUserId, teamId)) return ResolveResult.Offline
+        val pendingCompletionIds = unfinished(accountUserId)
             .filterIsInstance<OperationData.CompleteSession>()
             .map { it.sessionId }
             .toSet()
@@ -55,10 +49,13 @@ class WorkspaceSessionResolver(
             var response = api.getActiveSession(teamId)
 
             if (response.code() == 404) {
-                // No active session in this workspace yet — create one.
-                response = api.createSession(
-                    CreateSessionRequest(name = "Current Session", team_id = teamId)
-                )
+                // No active session in this workspace yet — create one. Not while the phone sends
+                // one it made meanwhile: the server closes the first of two personal lists.
+                response = SessionWriteCoordinator.sendLock.withLock {
+                    if (createsItsOwnList(accountUserId, teamId)) return ResolveResult.Offline
+                    api.getActiveSession(teamId).takeIf { it.code() != 404 }
+                        ?: api.createSession(CreateSessionRequest(name = "Current Session", team_id = teamId))
+                }
             }
 
             when {
@@ -75,13 +72,18 @@ class WorkspaceSessionResolver(
                     // Filed under the workspace it belongs to, not the one that was asked
                     // about: older servers answer Personal with a team's list. Earlier
                     // versions stored that list as personal, and this moves it back.
-                    database.sessionDao().activateServerSession(
-                        serverId = dto.id,
-                        name = dto.name,
-                        accountUserId = accountUserId,
-                        teamId = dto.team_id,
-                        clientUuid = dto.client_uuid,
-                    )
+                    SessionWriteCoordinator.mutex.withLock {
+                        // Finished or made during the request, so the answer may be older than that.
+                        val openNow = openListId(accountUserId, teamId)
+                        if (openNow != openBefore && openNow != dto.id) return ResolveResult.Offline
+                        database.sessionDao().activateServerSession(
+                            serverId = dto.id,
+                            name = dto.name,
+                            accountUserId = accountUserId,
+                            teamId = dto.team_id,
+                            clientUuid = dto.client_uuid,
+                        )
+                    }
                     if (dto.team_id != teamId) {
                         Log.w(TAG, "resolve: the server returned another workspace's list")
                         return ResolveResult.Offline
@@ -104,6 +106,20 @@ class WorkspaceSessionResolver(
             ResolveResult.Offline
         }
     }
+
+    private suspend fun unfinished(accountUserId: Long): List<OperationData> =
+        database.pendingOperationDao().getUnfinishedForUser(accountUserId).mapNotNull { operation ->
+            runCatching {
+                operationJson.decodeFromString<OperationData>(operation.operationData)
+            }.getOrNull()
+        }
+
+    private suspend fun openListId(accountUserId: Long, teamId: Long?): Long? =
+        database.sessionDao().getActiveSession(accountUserId, teamId)?.id
+
+    /** The phone made a list for this workspace that the server doesn't have yet. */
+    private suspend fun createsItsOwnList(accountUserId: Long, teamId: Long?): Boolean =
+        unfinished(accountUserId).any { it is OperationData.CreateSession && it.teamId == teamId }
 
     /** Refresh only when no local session intent would be overwritten. */
     private suspend fun pullItems(sessionId: Long) {

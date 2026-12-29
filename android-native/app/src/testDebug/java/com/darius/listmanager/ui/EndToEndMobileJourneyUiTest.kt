@@ -175,8 +175,8 @@ class EndToEndMobileJourneyUiTest {
             refreshHomeCounts()
         }
 
-        fun setQuantity(item: SessionItemWithProduct, quantity: Int) {
-            items = items.map { if (it.id == item.id) it.copy(quantity = quantity) else it }
+        fun changeQuantity(item: SessionItemWithProduct, by: Int) {
+            items = items.map { if (it.id == item.id) it.copy(quantity = it.quantity + by) else it }
         }
 
         fun delete(item: SessionItemWithProduct) {
@@ -307,7 +307,7 @@ class EndToEndMobileJourneyUiTest {
                 )
                 SessionContent(
                     state = state.session,
-                    onQuantityChange = state::setQuantity,
+                    onQuantityStep = state::changeQuantity,
                     onDelete = state::delete,
                     onRetry = {},
                     onRecord = { state.screen = Screen.HOME },

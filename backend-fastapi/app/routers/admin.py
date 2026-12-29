@@ -102,7 +102,7 @@ def list_catalog_products(
     q: Optional[str] = Query(default=None, max_length=200),
     distributor_id: Optional[int] = None,
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=schemas.SESSION_INT_MAX),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_admin_user),
 ):
@@ -258,7 +258,7 @@ def list_auth_events(
     user_id: Optional[int] = None,
     event_type: Optional[str] = Query(default=None, max_length=30),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=schemas.SESSION_INT_MAX),
     current_user: models.User = Depends(get_current_admin_user),
     db: Session = Depends(get_db),
 ):
@@ -302,7 +302,7 @@ def list_auth_events(
 @router.get("/api/admin/orders", response_model=schemas.AdminOrderPageDTO)
 def list_orders(
     limit: int = Query(default=25, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=schemas.SESSION_INT_MAX),
     current_user: models.User = Depends(get_current_admin_user),
     db: Session = Depends(get_db),
 ):

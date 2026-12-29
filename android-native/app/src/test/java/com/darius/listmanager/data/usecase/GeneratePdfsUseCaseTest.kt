@@ -3,11 +3,11 @@ package com.darius.listmanager.data.usecase
 import androidx.room.Room
 import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.local.entity.SessionEntity
+import com.darius.listmanager.data.repository.Outbox
 import com.darius.listmanager.data.repository.PdfRepository
 import com.darius.listmanager.data.repository.PendingOperationRepository
 import com.darius.listmanager.data.repository.SessionRepository
 import com.darius.listmanager.data.repository.SessionTransaction
-import com.darius.listmanager.network.ListManagerApi
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -19,7 +19,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.SQLiteMode
 import java.io.File
-import java.lang.reflect.Proxy
 
 /**
  * PDF generation through the real repositories, offline. Rendering itself cannot be exercised
@@ -38,11 +37,8 @@ class GeneratePdfsUseCaseTest {
     @Before
     fun setup() {
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
-        val offlineApi = Proxy.newProxyInstance(
-            ListManagerApi::class.java.classLoader, arrayOf(ListManagerApi::class.java)
-        ) { _, method, _ -> error("PDF generation must not call the network: ${method.name}") } as ListManagerApi
         val sessions = SessionRepository(
-            db.sessionDao(), db.sessionItemDao(), offlineApi,
+            db.sessionDao(), db.sessionItemDao(), Outbox.None,
             PendingOperationRepository(db.pendingOperationDao()), SessionTransaction.room(db)
         ) { null }
         useCase = GeneratePdfsUseCase(sessions, PdfRepository(context))

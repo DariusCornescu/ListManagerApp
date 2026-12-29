@@ -49,6 +49,7 @@ import com.darius.listmanager.ui.theme.AppTheme
 import com.darius.listmanager.ui.viewmodel.DistributorWithProducts
 import com.darius.listmanager.ui.viewmodel.EditProductUiState
 import com.darius.listmanager.ui.viewmodel.InventoryUiState
+import com.darius.listmanager.util.InventoryLineParser
 import com.darius.listmanager.ui.viewmodel.filterCatalog
 import com.darius.listmanager.ui.viewmodel.productSearchKey
 import org.junit.Assert.assertEquals
@@ -358,12 +359,18 @@ class CatalogAndInventoryUiTest {
     )
 
     @Composable
-    private fun Inventory(state: InventoryUiState, dark: Boolean = false, onEdit: (InventoryItemEntity) -> Unit = {}) {
+    private fun Inventory(
+        state: InventoryUiState,
+        dark: Boolean = false,
+        onStart: () -> Unit = {},
+        onStop: () -> Unit = {},
+        onEdit: (InventoryItemEntity) -> Unit = {},
+    ) {
         Page(dark) {
             Column {
                 AppTopBar("Inventar", subtitle = inventorySubtitle(state.items.size), onBack = {})
                 InventoryContent(state.items, onEdit, Modifier.weight(1f))
-                InventoryFooter(state, {}, {}, {})
+                InventoryFooter(state, onStart, onStop, onExport = {}, onContinuousChange = {})
             }
         }
     }
@@ -402,12 +409,38 @@ class CatalogAndInventoryUiTest {
     @Test fun inventory_listening_showsWhatItHeard() {
         rule.setContent {
             Inventory(
-                InventoryUiState(items = rows, speechState = SpeechState.Partial("zahăr zece"), partialText = "zahăr zece"),
+                InventoryUiState(
+                    items = rows,
+                    speechState = SpeechState.Partial("sare 3 2 lei zahăr 10"),
+                    partialText = "sare 3 2 lei zahăr 10",
+                    drafts = InventoryLineParser.parseMultiple("sare 3 2 lei zahăr 10"),
+                ),
             )
         }
 
-        rule.onNodeWithText("zahăr zece").assertExists()
+        rule.onNodeWithText("sare 3 2 lei zahăr 10").assertExists()
+        rule.onNodeWithText("sare · 3 · 2,00 lei").assertExists()
+        rule.onNodeWithText("zahăr · 10 · …").assertExists()
         shoot("inventory-listening")
+    }
+
+    @Test fun inventory_microphoneStops_whileAPhraseIsBeingSaid() {
+        var starts = 0
+        var stops = 0
+        var speech by mutableStateOf<SpeechState>(SpeechState.Partial("zahăr zece"))
+        rule.setContent {
+            Inventory(InventoryUiState(items = rows, speechState = speech), onStart = { starts++ }, onStop = { stops++ })
+        }
+
+        rule.onNodeWithContentDescription("Oprește microfonul").performClick()
+        assertEquals(0 to 1, starts to stops)
+
+        speech = SpeechState.Finishing("zahăr zece")
+        rule.onNodeWithContentDescription("Se procesează").assertIsNotEnabled()
+
+        speech = SpeechState.Idle
+        rule.onNodeWithContentDescription("Pornește microfonul").performClick()
+        assertEquals(1 to 1, starts to stops)
     }
 
     @Test fun inventoryEdit_commaDecimals_andBlankMeansUnknown() {

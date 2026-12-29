@@ -14,7 +14,7 @@ import java.util.UUID
 
 /**
  * Local-first shared inventory (EX-44). Every edit is saved to Room together with its
- * outbox entry, so it survives restarts and is visible at once; the sync worker sends it.
+ * outbox entry, so it survives restarts and is visible at once; the outbox sends it.
  *
  * Rows are addressed by the UUID chosen here, so nothing is rewritten when the server
  * acknowledges an add. Later operations can follow an unacknowledged add safely.
@@ -24,12 +24,19 @@ class InventoryRepository(
     private val currentUserId: () -> Long? = { AuthState.userId.value },
     private val pendingOps: PendingOperationRepository =
         PendingOperationRepository(database.pendingOperationDao(), currentUserId),
+    private val outbox: Outbox = SessionWriteCoordinator.outbox,
 ) {
     private val dao = database.inventoryItemDao()
 
     private fun account(): Long = currentUserId() ?: PendingOperationRepository.GUEST_ACCOUNT_ID
 
     fun getAllFlow(teamId: Long?): Flow<List<InventoryItemEntity>> = dao.getAllFlow(account(), teamId)
+
+    /** The account is read before the wait: someone else may be signed in after it. */
+    private suspend fun <T> edit(block: suspend (account: Long) -> T): T {
+        val account = editAccountOr(::account)
+        return SessionWriteCoordinator.mutex.withLock { block(account) }.also { outbox.requestSend() }
+    }
 
     suspend fun insert(
         teamId: Long?,
@@ -38,7 +45,7 @@ class InventoryRepository(
         quantity: Double?,
         priceBani: Long?,
         createdAt: Long,
-    ): Long = SessionWriteCoordinator.mutex.withLock {
+    ): Long = edit { account ->
         database.withTransaction {
             val row = InventoryItemEntity(
                 name = name,
@@ -47,17 +54,18 @@ class InventoryRepository(
                 priceBani = priceBani,
                 createdAt = createdAt,
                 itemUuid = UUID.randomUUID().toString(),
-                accountUserId = account(),
+                accountUserId = account,
                 teamId = teamId,
             )
             val id = dao.insert(row)
-            queueAdd(row)
+            queueAdd(account, row)
             id
         }
     }
 
-    private suspend fun queueAdd(row: InventoryItemEntity) {
+    private suspend fun queueAdd(account: Long, row: InventoryItemEntity) {
         queue(
+            account,
             OperationType.ADD_INVENTORY_ITEM,
             OperationData.AddInventoryItem(
                 itemUuid = row.itemUuid,
@@ -70,10 +78,11 @@ class InventoryRepository(
         )
     }
 
-    suspend fun update(item: InventoryItemEntity) = SessionWriteCoordinator.mutex.withLock {
+    suspend fun update(item: InventoryItemEntity) = edit { account ->
         database.withTransaction {
             dao.update(item)
             queue(
+                account,
                 OperationType.UPDATE_INVENTORY_ITEM,
                 OperationData.UpdateInventoryItem(
                     itemUuid = item.itemUuid,
@@ -84,20 +93,22 @@ class InventoryRepository(
         }
     }
 
-    suspend fun delete(item: InventoryItemEntity) = SessionWriteCoordinator.mutex.withLock {
+    suspend fun delete(item: InventoryItemEntity) = edit { account ->
         database.withTransaction {
             dao.deleteById(item.id)
             queue(
+                account,
                 OperationType.DELETE_INVENTORY_ITEM,
                 OperationData.DeleteInventoryItem(itemUuid = item.itemUuid, teamId = item.teamId),
             )
         }
     }
 
-    suspend fun clear(teamId: Long?) = SessionWriteCoordinator.mutex.withLock {
+    suspend fun clear(teamId: Long?) = edit { account ->
         database.withTransaction {
-            dao.deleteAll(account(), teamId)
+            dao.deleteAll(account, teamId)
             queue(
+                account,
                 OperationType.CLEAR_INVENTORY,
                 OperationData.ClearInventory(teamId = teamId, idempotencyKey = UUID.randomUUID().toString()),
             )
@@ -115,7 +126,7 @@ class InventoryRepository(
             dao.getUnclaimed().forEach { legacy ->
                 val row = legacy.copy(accountUserId = owner, teamId = null)
                 dao.update(row)
-                queueAdd(row)
+                queueAdd(owner, row)
             }
         }
     }
@@ -175,9 +186,9 @@ class InventoryRepository(
     }
 
     /** New entries wait their turn behind anything unsent, like session edits do. */
-    private suspend fun queue(type: OperationType, data: OperationData) {
-        val waiting = pendingOps.getUnfinished().isNotEmpty()
-        val id = pendingOps.queueOperation(type, ResourceType.INVENTORY_ITEM, operationData = data)
+    private suspend fun queue(account: Long, type: OperationType, data: OperationData) {
+        val waiting = pendingOps.getUnfinished(account).isNotEmpty()
+        val id = pendingOps.queueOperation(type, ResourceType.INVENTORY_ITEM, operationData = data, userId = account)
         if (waiting) pendingOps.markAsWaiting(id)
     }
 }

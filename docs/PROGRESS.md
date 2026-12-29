@@ -5,6 +5,153 @@ Newest entries on top.
 
 ---
 
+## 2026-12-26 - Phone: a new edit never waits for the network
+
+**Changed** (`feat/send-edits-separately`)
+- Every edit is saved on the phone together with its queue entry and is done. One sender then sends
+  the queue in order, including what is added while it runs. The write lock is held only while the
+  phone's rows change, never during a request. This applies to the list, Inventar, solving a
+  conflict and the background worker.
+- Pulling the list waits for an edit on its way instead of giving up. If an edit can't be sent, the
+  pull is refused as before and repeated once the queue is empty.
+- Finishing a list waits at most 10 seconds for the server. After that it continues as when offline.
+- A new edit and a reconnect try to send at once. These tries don't lengthen the delay of the
+  background worker.
+- Emptying the list with no connection no longer ends in "De decis": the request never left the
+  phone, so it is safe to repeat. A lost answer still asks the user.
+- A product added offline, removed, added again and then changed no longer loses that last change.
+- Plus, minus and undo made while an add is being sent count on top of what the server answers. The
+  answer can include what a teammate added. Offline edits used to overwrite or delete it.
+- Dictating while the app asks the server for the open list no longer makes two lists, with the
+  product on the one that gets closed. A late answer no longer reopens a finished list.
+
+**Checked**
+- The full Android unit suite, debug and release, and the preview build. The new tests hold a
+  request open while other edits are made. Not run on a phone.
+
+**Known, not changed**
+- The Inventar edit sheet keeps the row's version from when it was opened. Editing the same row
+  again within that moment can still ask for a decision that isn't needed.
+- Choosing the server's version of a conflict also drops a later undo of the same product, but not
+  the add it undid.
+- The list can still be edited on screen while it is being finished. Such an edit is refused by the
+  server and asks for a decision.
+
+**Next**
+- Use this version on one phone in the shop, on a weak signal, before it goes to the others.
+
+---
+
+## 2026-12-26 - Phone: edits made while another one is being sent
+
+One branch per pull request, each on top of the one before.
+
+An edit still waits for the one before it to be sent. These changes make sure the wait loses
+nothing.
+
+**Changed**
+- `fix/edits-survive-waiting`: leaving the screen no longer drops an edit that waits its turn, on
+  the list, in Inventar, by voice and in "De rezolvat". Quick taps on plus all count: a tap sends
+  "one more" instead of the number on screen plus one. Undoing an add works the same way. Minus
+  stops at 1; removing is the other button.
+- The same branch: deleting a product while its add is being sent used to do nothing, and an edit
+  on an offline list just as it got its server id was lost or closed the app. Both now reach the
+  right row. An edit that waits through a sign-out stays with the account that made it.
+- The same branch: if the list changes between the check and the PDFs so that nothing is left to
+  print, it stays open and the app asks for a new check. It used to be closed.
+- `feat/saved-list-first`: opening the list shows the one saved on the phone at once, and the
+  server's answer replaces it. It used to wait for up to five requests. An empty saved list still
+  waits, because the server may have products this phone never got. A list made offline no longer
+  looks empty while its products are being sent. After an expired login, someone else signing in
+  starts in Personal, so they never see the previous person's team list.
+
+**Checked**
+- The full Android unit suite, debug and release, and the preview build. Not run on a phone.
+
+---
+
+## 2026-12-26 - Server: size limits, clear errors, password rules
+
+One branch per pull request, each on top of the one before. No migration.
+
+**Changed**
+- `fix/server-request-size`: bodies over 1 MB are refused with 413 before they are stored (new
+  setting `MAX_BODY_BYTES`). The catalog CSV and the audio upload keep their own limits, which used
+  to be checked only after the whole file was stored, even for someone not signed in.
+- `fix/server-invalid-input`: names that are too long, NUL characters, numbers out of range, a taken
+  distributor name, a missing distributor and deleting a team that has lists now get a 4xx. All of
+  them were 500, which phones retry for ever. A bad CSV row is reported and the rest is imported.
+  Validation errors no longer repeat what was sent.
+- `sec/password-rules`: a new password needs at least 6 characters, the minimum the app already
+  asks for. The server accepted an empty one. Existing accounts are not affected. An overlong
+  password at sign-in is now just a wrong password.
+
+**Compatibility note**
+- An overlong password at `/api/auth/login` answers 401 instead of 400. The app shows it as a wrong
+  password. Everything else here answered 500 before, or was accepted when it should not be.
+
+**Checked**
+- The backend suite, with its PostgreSQL 17 tests.
+
+**Next**
+- Wave 4, second part: edits on the phone should not wait for a request that is still running.
+
+---
+
+## 2026-12-26 - Dictation: Stop, units, silence and the screen
+
+One branch per pull request, each on top of the one before.
+
+**Changed**
+- `fix/inventory-units`: "lapte 2 litri 5 lei" is one inventory line, quantity 2 at 5 lei. Sizes
+  stay in the name ("suc 500 ml 10 4 lei", "lapte 1 litru 5 4 lei"), "4 lei și 50 de bani" is one
+  price, and an "și" between two lines belongs to neither. Words like "saci" count as a unit only
+  when no product name follows ("lapte 2 saci menajeri 3" is two lines). A size said after the
+  quantity joins the name ("apă 6 sticle de 2 litri 3 lei" is 6 of "apă 2 litri").
+- `fix/stop-keeps-the-phrase`: Stop waits up to 4 seconds for the text of the phrase being said,
+  then uses what was heard so far. Before, it threw the phrase away. A recognizer that fails
+  mid-phrase no longer loses it either. In Inventar the microphone button is Stop during speech
+  too; tapping it there used to start over.
+- `fix/inventory-rows-when-final`: inventory rows are saved when the phrase is final, not while its
+  words can still change. Until then they show above the total. Leaving the screen saves the rows
+  heard so far.
+- `fix/dictation-silence-and-screen`: with continuous dictation off, two silences in a row stop the
+  microphone and say so. The screen stays on while dictating, for up to 2 minutes without a word.
+
+**Checked**
+- The full Android unit suite, debug and release, and the preview build.
+- Not checked: nothing in this round ran on a real phone. How long the recognizer waits before it
+  reports silence, and how fast it answers after Stop, depend on the phone.
+
+**Next**
+- Record about 100 real phrases in the shop, then decide on the speech model.
+- #75 waits for its test on a phone.
+
+**Open questions**
+- Who may be recorded, and may the audio be sent to an outside service for the comparison?
+
+---
+
+## 2026-12-26 - Offline list edits stay on their own product
+
+**Changed**
+- `fix/offline-item-ids`: a list row the server has not seen yet now has a negative id. It used to
+  take the next free positive number, which the server could give to another row when a teammate
+  added something meanwhile. A later offline edit then changed, or deleted, the wrong product.
+  No database migration: rows already on the phone keep their ids.
+
+**Checked**
+- `SessionSyncRecoveryTest` replays both cases. Before the fix, a quantity of 20 for one product
+  reached the next one, and deleting one product deleted the other.
+- Not on a phone.
+
+**Open questions**
+- Products and distributors created offline (admins only) still use positive local ids.
+- Offline edits already queued when the app updates can still hit the old problem. Let the phones
+  sync before updating.
+
+---
+
 ## 2026-12-26 - Matching: ask instead of adding the wrong product
 
 One branch per pull request, each on top of the one before. All are merged (#91, #92, #94, #95).

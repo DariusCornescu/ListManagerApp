@@ -20,13 +20,16 @@ import com.darius.listmanager.data.workspace.WorkspaceManager
 import com.darius.listmanager.data.workspace.WorkspaceSessionResolver
 import com.darius.listmanager.network.RetrofitClient
 import com.darius.listmanager.sync.SyncService
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 
@@ -65,7 +68,7 @@ class SessionViewModel internal constructor(
         needsReviewDao = database.needsReviewDao(),
         unknownDao = database.unknownDao(),
         pendingOperationDao = database.pendingOperationDao(),
-        syncPendingOperations = syncService::syncPendingOperations,
+        syncPendingOperations = { syncService.syncPendingOperations(skipBackoff = true) },
         resolveWorkspace = resolveWorkspace,
     )
 
@@ -131,20 +134,27 @@ class SessionViewModel internal constructor(
                 // previous account's cache under a temporary guest scope.
                 if (isLoggedIn && userId == null) return@collectLatest
                 try {
+                    // The list saved on this phone shows at once, and the server's
+                    // answer replaces it.
+                    val savedSessionId = openSessionId
+                        ?: sessionRepository.getActiveSession(workspace.teamIdOrNull)?.id
+                    currentSessionId = savedSessionId
                     // Best effort: align with the server session for this
                     // workspace. Offline falls back to the local cache.
-                    val resolved = coroutineScope {
-                        val stillShown = openSessionId?.let { launch { showItems(it) } }
-                        resolveWorkspace(workspace).also { stillShown?.cancel() }
+                    val session = coroutineScope {
+                        val saved = savedSessionId?.let { launch { showSavedItems(it) } }
+                        val accessLost = resolveWorkspace(workspace) is
+                            WorkspaceSessionResolver.ResolveResult.AccessLost
+                        // Shown until here, because this waits for whoever is changing the lists.
+                        val current = if (accessLost) null
+                            else sessionRepository.getOrCreateActiveSession(workspace.teamIdOrNull)
+                        saved?.cancel()
+                        current
                     }
-                    when (resolved) {
-                        is WorkspaceSessionResolver.ResolveResult.AccessLost -> {
-                            workspaceManager.fallbackToPersonal()
-                            return@collectLatest // flow re-emits with Personal
-                        }
-                        else -> { /* Resolved or Offline — continue below */ }
+                    if (session == null) {
+                        workspaceManager.fallbackToPersonal()
+                        return@collectLatest // flow re-emits with Personal
                     }
-                    val session = sessionRepository.getOrCreateActiveSession(workspace.teamIdOrNull)
                     currentSessionId = session.id
                     showItems(session.id)
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -157,42 +167,50 @@ class SessionViewModel internal constructor(
     }
 
     private suspend fun showItems(sessionId: Long) {
-        sessionRepository.getSessionItemsFlow(sessionId).collect { items ->
-            _uiState.value = _uiState.value.copy(items = items, isLoading = false, error = null)
-        }
+        sessionRepository.getSessionItemsFlow(sessionId).collect(::show)
     }
 
-    fun updateQuantity(productId: Long, newQuantity: Int) {
-        viewModelScope.launch {
-            currentSessionId?.let { sessionId ->
-                sessionRepository.setItemQuantity(sessionId, productId, newQuantity)
-            }
-        }
+    /** An empty saved list keeps loading: the server may have products this phone never got. */
+    private suspend fun showSavedItems(sessionId: Long) {
+        sessionRepository.getSessionItemsFlow(sessionId)
+            .dropWhile { it.isEmpty() && _uiState.value.isLoading }
+            .collect(::show)
     }
 
-    fun deleteItem(item: SessionItemWithProduct) {
-        viewModelScope.launch { sessionRepository.deleteItem(item.id) }
+    private fun show(items: List<SessionItemWithProduct>) {
+        _uiState.value = _uiState.value.copy(items = items, isLoading = false, error = null)
+    }
+
+    /** Lowering stops at 1. Removing is a separate button, which can be undone. */
+    fun changeQuantity(item: SessionItemWithProduct, by: Int) = edit("Nu am putut schimba cantitatea.") {
+        sessionRepository.changeItemQuantity(item.sessionId, item.productId, by, atLeast = 1)
+    }
+
+    fun deleteItem(item: SessionItemWithProduct) = edit("Nu am putut șterge produsul.") {
+        sessionRepository.deleteItem(item.sessionId, item.productId)
     }
 
     /** Puts a deleted product back, as a new add on top of whatever the list holds now. */
-    fun undoDelete(item: SessionItemWithProduct) {
-        viewModelScope.launch {
-            try {
-                sessionRepository.addOrIncrementItem(item.sessionId, item.productId, item.quantity)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("SessionViewModel", "Error undoing a delete", e)
-                _uiState.value = _uiState.value.copy(message = "Nu am putut pune produsul înapoi.")
-            }
-        }
+    fun undoDelete(item: SessionItemWithProduct) = edit("Nu am putut pune produsul înapoi.") {
+        sessionRepository.addOrIncrementItem(item.sessionId, item.productId, item.quantity)
     }
 
     fun clearSession() {
-        viewModelScope.launch {
-            currentSessionId?.let { sessionId ->
-                sessionRepository.clearSession(sessionId)
-                _uiState.value = _uiState.value.copy(message = "Listă golită")
+        // Read now, so a list opened during the wait is not the one emptied.
+        val sessionId = currentSessionId ?: return
+        edit("Nu am putut goli lista.") {
+            sessionRepository.clearSession(sessionId)
+            _uiState.value = _uiState.value.copy(message = "Listă golită")
+        }
+    }
+
+    private fun edit(failure: String, block: suspend () -> Unit) {
+        viewModelScope.launchEdit {
+            try {
+                block()
+            } catch (e: Exception) {
+                Log.e("SessionViewModel", "An edit was not saved", e)
+                _uiState.value = _uiState.value.copy(message = failure)
             }
         }
     }
@@ -266,6 +284,16 @@ class SessionViewModel internal constructor(
                 return@launch
             }
 
+            if (pdfs.isEmpty()) {
+                // The checked list was emptied or got its server id meanwhile. Nothing was ordered.
+                _uiState.value = _uiState.value.copy(
+                    isGeneratingPdfs = false,
+                    message = "Lista s-a schimbat între timp. Verifică din nou înainte de PDF.",
+                )
+                refresh()
+                return@launch
+            }
+
             Log.d("SessionViewModel", "Generated ${pdfs.size} PDFs")
             pdfs.forEach { (distributor, file) ->
                 Log.d("SessionViewModel", "  - $distributor: ${file.absolutePath}")
@@ -281,7 +309,7 @@ class SessionViewModel internal constructor(
                 // team session for every member. Completing retires it;
                 // the re-resolve below then creates a fresh session for
                 // the whole workspace.
-                sessionRepository.completeSessionWriteThrough(sessionId)
+                withContext(NonCancellable) { sessionRepository.completeSessionWriteThrough(sessionId) }
                 refresh()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

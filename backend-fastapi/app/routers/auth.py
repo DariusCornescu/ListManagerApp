@@ -1,8 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import auth_events, models, schemas
 from ..auth import (
+    BCRYPT_MAX_PASSWORD_LENGTH,
     create_user_access_token,
     get_current_user,
     get_password_hash,
@@ -18,6 +20,24 @@ from ..websocket_manager import manager
 
 
 router = APIRouter()
+
+# The app asks for the same minimum before it sends anything.
+MIN_PASSWORD_LENGTH = 6
+
+
+def _check_new_password(password: str) -> None:
+    if len(password) < MIN_PASSWORD_LENGTH:
+        # 422, because the app shows a 400 at sign-up as "username already exists".
+        raise HTTPException(
+            status_code=422,
+            detail=f"Password is too short (minimum {MIN_PASSWORD_LENGTH} characters).",
+        )
+    # bcrypt ignores anything past 72 bytes.
+    if len(password.encode('utf-8')) > BCRYPT_MAX_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail="Password is too long (maximum 72 bytes allowed). Please use a shorter password."
+        )
 
 
 @router.post("/api/auth/register", response_model=schemas.UserDTO)
@@ -49,13 +69,7 @@ def register(request: Request, user_data: schemas.UserCreate, db: Session = Depe
             detail="Email already registered"
         )
 
-    # Check password length before hashing (bcrypt limit: 72 bytes)
-    password_bytes = user_data.password.encode('utf-8')
-    if len(password_bytes) > 72:
-        raise HTTPException(
-            status_code=400,
-            detail="Password is too long (maximum 72 bytes allowed). Please use a shorter password."
-        )
+    _check_new_password(user_data.password)
 
     # Create new user
     hashed_password = get_password_hash(user_data.password)
@@ -69,7 +83,12 @@ def register(request: Request, user_data: schemas.UserCreate, db: Session = Depe
     )
 
     db.add(new_user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Someone else took the name or the email after the checks above.
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Username or email already registered")
     db.refresh(new_user)
 
     return new_user
@@ -96,15 +115,8 @@ def login(request: Request, login_data: schemas.UserLogin, db: Session = Depends
             detail="Incorrect username or password"
         )
 
-    # Check password length before verification (bcrypt limit: 72 bytes)
-    password_bytes = login_data.password.encode('utf-8')
-    if len(password_bytes) > 72:
-        raise HTTPException(
-            status_code=400,
-            detail="Password is too long (maximum 72 bytes allowed). Please use a shorter password."
-        )
-    
-    # Verify password
+    # A password over bcrypt's limit is simply wrong. A different answer for it would
+    # tell a stranger that the username exists.
     if not verify_password(login_data.password, user.hashed_password):
         auth_events.record(
             db, auth_events.LOGIN_FAILED, user_id=user.id, reason="wrong_password", request=request
@@ -215,14 +227,8 @@ async def update_current_user_info(
         if value is not None:
             setattr(current_user, field, value.strip() or None)
 
-    # Update password if provided (enforce bcrypt 72-byte limit, re-hash)
     if update_data.password is not None:
-        password_bytes = update_data.password.encode('utf-8')
-        if len(password_bytes) > 72:
-            raise HTTPException(
-                status_code=400,
-                detail="Password is too long (maximum 72 bytes allowed). Please use a shorter password."
-            )
+        _check_new_password(update_data.password)
         current_user.hashed_password = get_password_hash(update_data.password)
         # A changed password ends every login, including this device's.
         revoke_all_user_tokens(current_user, db)
@@ -230,7 +236,12 @@ async def update_current_user_info(
             db, auth_events.PASSWORD_CHANGED, user_id=current_user.id, request=request
         )
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Someone else took the email after the check above.
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Email already registered")
     db.refresh(current_user)
     if update_data.password is not None:
         await manager.close_user(current_user.id)

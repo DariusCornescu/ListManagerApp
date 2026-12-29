@@ -16,6 +16,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from .. import models
+from ..schemas import DISTRIBUTOR_NAME_MAX, PRICE_MAX, PRODUCT_NAME_MAX
 
 REQUIRED_COLUMNS = ("distributor", "product_name")
 MAX_PREVIEW_CHANGES = 50
@@ -80,6 +81,8 @@ def _parse_price(raw: str) -> tuple[Optional[Decimal], Optional[str]]:
         return None, f"invalid price '{raw}'"
     if price < 0:
         return None, f"negative price '{raw}'"
+    if price > PRICE_MAX:
+        return None, f"price too high '{raw}'"
     return price.quantize(Decimal("0.01")), None
 
 
@@ -148,6 +151,15 @@ def parse_catalog_csv(content: str) -> ParsedCsv:
                 continue
             if not product_name:
                 result.errors.append(RowError(line, "missing product_name"))
+                continue
+            if len(distributor) > DISTRIBUTOR_NAME_MAX:
+                result.errors.append(RowError(line, f"distributor longer than {DISTRIBUTOR_NAME_MAX} characters"))
+                continue
+            if len(product_name) > PRODUCT_NAME_MAX:
+                result.errors.append(RowError(line, f"product_name longer than {PRODUCT_NAME_MAX} characters"))
+                continue
+            if any("\x00" in value for value in row.values()):
+                result.errors.append(RowError(line, "invalid characters"))
                 continue
 
             price: Optional[Decimal] = None

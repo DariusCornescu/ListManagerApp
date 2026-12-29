@@ -5,10 +5,12 @@ import com.darius.listmanager.data.local.AppDatabase
 import com.darius.listmanager.data.local.entity.*
 import com.darius.listmanager.data.model.*
 import com.darius.listmanager.data.repository.*
+import com.darius.listmanager.data.workspace.SessionEvents
 import com.darius.listmanager.data.workspace.SessionSnapshotStore
 import com.darius.listmanager.network.*
 import com.darius.listmanager.sync.SyncService
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -63,7 +65,8 @@ class SessionSyncRecoveryTest {
                 completeSession?.invoke(sessionId) ?: error("Unexpected API call: completeSession")
         }
     }
-    private fun repo(api: ListManagerApi) = SessionRepository(db.sessionDao(), db.sessionItemDao(), api,
+    /** Edits wait in the queue until a test sends them. */
+    private fun repo() = SessionRepository(db.sessionDao(), db.sessionItemDao(), Outbox.None,
         PendingOperationRepository(db.pendingOperationDao()), SessionTransaction.room(db))
     private fun worker(api: ListManagerApi) = SyncService(
         context,
@@ -73,7 +76,7 @@ class SessionSyncRecoveryTest {
         now = { Long.MAX_VALUE - 1 },
     )
     private suspend fun queuedAdd() {
-        repo(api(add = { throw IOException("offline") })).addOrIncrementItem(10, 7, 3)
+        repo().addOrIncrementItem(10, 7, 3)
     }
 
     private fun sessionDto(
@@ -102,7 +105,7 @@ class SessionSyncRecoveryTest {
     @Test fun offlineSession_survivesRestart_promotesAndCompletesInOrder() = runBlocking {
         db.sessionDao().deleteById(10)
         db.productDao().insert(ProductEntity(8, "Second product", 1))
-        val localRepository = repo(api())
+        val localRepository = repo()
         val local = localRepository.getOrCreateActiveSession(null)
         assertTrue(local.id < 0)
         localRepository.addOrIncrementItem(local.id, 7, 2)
@@ -154,7 +157,7 @@ class SessionSyncRecoveryTest {
 
     @Test fun lostCreateResponse_reusesClientUuidAndPromotesOnlyOnce() = runBlocking {
         db.sessionDao().deleteById(10)
-        val local = repo(api()).getOrCreateActiveSession(null)
+        val local = repo().getOrCreateActiveSession(null)
         val requests = mutableListOf<CreateSessionRequest>()
         var loseResponse = true
         val remote = api(createSession = { request ->
@@ -197,7 +200,7 @@ class SessionSyncRecoveryTest {
     )
 
     @Test fun completedOfflineTeamList_neverClosesOrRefillsTheTeammatesList() = runBlocking {
-        val offline = repo(api())
+        val offline = repo()
         val ordered = offline.getOrCreateActiveSession(3)
         offline.addOrIncrementItem(ordered.id, 7, 2)
         offline.completeSessionWriteThrough(ordered.id)
@@ -221,7 +224,7 @@ class SessionSyncRecoveryTest {
         db.productDao().insert(ProductEntity(9, "Removed product", 1))
         db.sessionDao().insert(SessionEntity(id = 50, isActive = false, teamId = 3, accountUserId = SessionEntity.TEAM_SHARED_ACCOUNT_ID))
         db.sessionItemDao().insert(SessionItemEntity(507, 50, 7, 5))
-        val offline = repo(api())
+        val offline = repo()
         val local = offline.getOrCreateActiveSession(3)
         offline.addOrIncrementItem(local.id, 9, 4)
         offline.clearSession(local.id)
@@ -230,7 +233,7 @@ class SessionSyncRecoveryTest {
         offline.setItemQuantity(local.id, 7, 6)
         offline.addOrIncrementItem(local.id, 8, 1)
         offline.addOrIncrementItem(local.id, 9, 1)
-        offline.deleteItem(db.sessionItemDao().getItem(local.id, 9)!!.id)
+        offline.deleteItem(local.id, 9)
 
         val adds = mutableListOf<Pair<Long, AddItemRequest>>()
         assertTrue(worker(teamApi(adds)).syncPendingOperations() is SyncResult.Success)
@@ -269,7 +272,7 @@ class SessionSyncRecoveryTest {
 
     @Test fun conflict_blocksLaterEdits_andPreservesLocalQuantity() = runBlocking {
         db.sessionItemDao().insert(SessionItemEntity(500, 10, 7, 1, 1))
-        val offline = repo(api(update = { _, _ -> throw IOException("offline") }))
+        val offline = repo()
         offline.setItemQuantity(10, 7, 4)
         offline.addOrIncrementItem(10, 7, 2)
         val calls = AtomicInteger()
@@ -335,7 +338,7 @@ class SessionSyncRecoveryTest {
 
     @Test fun queuedAddThenUpdate_rekeysAndRebasesUnsentUpdate() = runBlocking {
         queuedAdd()
-        repo(api(update = { _, _ -> fail("Unsent update overtook add"); Response.success(dto()) })).setItemQuantity(10, 7, 7)
+        repo().setItemQuantity(10, 7, 7)
         val service = worker(api(update = { id, request ->
             assertEquals(500L, id)
             assertEquals(5, request.version)
@@ -348,9 +351,255 @@ class SessionSyncRecoveryTest {
         assertTrue(db.pendingOperationDao().getUnfinished().isEmpty())
     }
 
+    /**
+     * Two products added offline, then an edit to the first. Meanwhile a teammate added a row,
+     * so the server's id for the first one is the next id this phone would have used itself.
+     */
+    private suspend fun syncAfterATeammateAddedARow(
+        edit: suspend SessionRepository.() -> Unit,
+    ): Map<Long, Int> {
+        db.productDao().insert(ProductEntity(8, "Second", 1))
+        db.productDao().insert(ProductEntity(9, "Known", 1))
+        db.sessionItemDao().insert(SessionItemEntity(id = 500, sessionId = 10, productId = 9))
+        queuedAdd()
+        repo().addOrIncrementItem(10, 8, 1)
+        repo().edit()
+
+        val server = mutableMapOf<Long, GlobalSessionItemDTO>()
+        var nextId = 502L
+        val service = worker(api(
+            add = { request ->
+                val row = dto(request.quantity, 1).copy(id = nextId++, product_id = request.product_id)
+                server[row.id] = row
+                Response.success(row)
+            },
+            update = { id, request ->
+                val row = server.getValue(id).copy(quantity = request.quantity, version = request.version + 1)
+                server[id] = row
+                Response.success(row)
+            },
+            delete = { id -> server.remove(id); Response.success(Unit) },
+        ))
+        assertTrue(service.syncPendingOperations() is SyncResult.Success)
+        val onServer = server.values.associate { it.product_id to it.quantity }
+        val onPhone = db.sessionItemDao().getItems(10).filter { it.id != 500L }.associate { it.productId to it.quantity }
+        assertEquals("the phone and the server agree", onServer, onPhone)
+        return onServer
+    }
+
+    @Test fun offlineQuantity_reachesItsOwnProduct_whenATeammateAddedRows() = runBlocking {
+        assertEquals(mapOf(7L to 20, 8L to 1), syncAfterATeammateAddedARow { setItemQuantity(10, 7, 20) })
+    }
+
+    @Test fun offlineDelete_removesItsOwnProduct_whenATeammateAddedRows() = runBlocking {
+        assertEquals(
+            mapOf(8L to 1),
+            syncAfterATeammateAddedARow { deleteItem(10, 7) },
+        )
+    }
+
+    @Test fun aRowAddedAfterADelete_neverReusesItsId() = runBlocking {
+        db.productDao().insert(ProductEntity(8, "Second", 1))
+        val items = db.sessionItemDao()
+        items.addOrIncrement(10, 7)
+        val first = items.getItem(10, 7)!!.id
+        items.deleteById(first)
+        items.addOrIncrement(10, 8)
+
+        assertTrue(first < 0)
+        assertTrue(items.getItem(10, 8)!!.id < first)
+    }
+
+    @Test fun newestRowsComeFirst_whetherOrNotTheServerHasThem() = runBlocking {
+        db.productDao().insert(ProductEntity(8, "Second", 1))
+        db.productDao().insert(ProductEntity(9, "Known", 1))
+        db.productDao().insert(ProductEntity(11, "Known later", 1))
+        val items = db.sessionItemDao()
+        items.insert(SessionItemEntity(id = 500, sessionId = 10, productId = 9))
+        items.insert(SessionItemEntity(id = 501, sessionId = 10, productId = 11))
+        items.addOrIncrement(10, 7)
+        items.addOrIncrement(10, 8)
+
+        assertEquals(listOf(8L, 7L, 11L, 9L), items.getItemsWithProductFlow(10).first().map { it.productId })
+        assertEquals(listOf(9L, 11L, 7L, 8L), items.getItems(10).map { it.productId })
+    }
+
+    @Test fun tapsMadeDuringARequest_allCount() = runBlocking {
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        val sent = mutableListOf<UpdateItemRequest>()
+        db.sending(api(
+            add = { asked.complete(Unit); answer.await(); Response.success(dto(it.quantity)) },
+            update = { _, r -> sent += r; Response.success(dto(r.quantity, r.version + 1)) },
+        )) {
+            edits.addOrIncrementItem(10, 7, 3)
+            asked.await()
+            repeat(2) { edits.changeItemQuantity(10, 7, by = 1) }
+            assertEquals(5, db.sessionItemDao().getItem(10, 7)!!.quantity)
+            answer.complete(Unit)
+        }
+        assertEquals(5, db.sessionItemDao().getItem(10, 7)!!.quantity)
+        assertEquals(listOf(4 to 5, 5 to 6), sent.map { it.quantity to it.version })
+    }
+
+    @Test fun loweringStopsWhereAsked_andSendsNothingMore() = runBlocking {
+        db.sessionItemDao().insert(SessionItemEntity(500, 10, 7, 2, 5))
+        val sent = AtomicInteger()
+        db.sending(api(update = { _, r -> sent.incrementAndGet(); Response.success(dto(r.quantity, r.version + 1)) })) {
+            repeat(3) { edits.changeItemQuantity(10, 7, by = -1, atLeast = 1) }
+        }
+        assertEquals(1, db.sessionItemDao().getItem(10, 7)!!.quantity)
+        assertEquals(1, sent.get())
+    }
+
+    @Test fun deletingARowWhileItsAddIsSent_removesItEverywhere() = runBlocking {
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        val deleted = mutableListOf<Long>()
+        db.sending(api(
+            add = { asked.complete(Unit); answer.await(); Response.success(dto(it.quantity)) },
+            delete = { deleted += it; Response.success(Unit) },
+        )) {
+            edits.addOrIncrementItem(10, 7, 3)
+            asked.await()
+            edits.deleteItem(10, 7)
+            answer.complete(Unit)
+        }
+        assertNull(db.sessionItemDao().getItem(10, 7))
+        assertEquals(listOf(500L), deleted)
+    }
+
+    @Test fun aProductAddedAgainAfterItsRemoval_keepsItsLaterQuantity() = runBlocking {
+        val server = mutableMapOf<Long, GlobalSessionItemDTO>()
+        val offline = repo()
+        offline.addOrIncrementItem(10, 7, 3)
+        offline.deleteItem(10, 7)
+        offline.addOrIncrementItem(10, 7, 1)
+        offline.setItemQuantity(10, 7, 6)
+        var nextId = 500L
+        val service = worker(api(
+            add = { dto(it.quantity, 1).copy(id = nextId++).let { row -> server[row.id] = row; Response.success(row) } },
+            update = { id, r ->
+                val row = server[id]?.copy(quantity = r.quantity, version = r.version + 1)
+                if (row == null) error(404) else { server[id] = row; Response.success(row) }
+            },
+            delete = { id -> server.remove(id); Response.success(Unit) },
+        ))
+        assertTrue(service.syncPendingOperations() is SyncResult.Success)
+        assertEquals(listOf(501L to 6), server.values.map { it.id to it.quantity })
+        assertEquals(501L to 6, db.sessionItemDao().getItem(10, 7)!!.let { it.id to it.quantity })
+    }
+
+    @Test fun editsMadeWhileAnOfflineListGetsItsServerId_landOnThatList() = runBlocking {
+        db.sessionDao().deleteById(10)
+        db.productDao().insert(ProductEntity(8, "Second product", 1))
+        val local = repo().getOrCreateActiveSession(null)
+        repo().addOrIncrementItem(local.id, 7, 2)
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        val adds = mutableListOf<Pair<Long, Int>>()
+        val remote = api(
+            createSession = {
+                asked.complete(Unit)
+                answer.await()
+                Response.success(sessionDto(50, requireNotNull(it.client_uuid)))
+            },
+            addWithSession = { id, r ->
+                adds += id to r.quantity
+                Response.success(dto(r.quantity).copy(id = 500 + r.product_id, session_id = id, product_id = r.product_id))
+            },
+            update = { id, r -> Response.success(dto(r.quantity, r.version + 1).copy(id = id, session_id = 50)) },
+        )
+        coroutineScope {
+            launch { worker(remote).syncPendingOperations() }
+            asked.await()
+            repo().changeItemQuantity(local.id, 7, by = 1)
+            repo().addOrIncrementItem(local.id, 8, 4)
+            answer.complete(Unit)
+        }
+        assertNull(db.sessionDao().getById(local.id))
+        assertEquals(mapOf(7L to 3, 8L to 4), db.sessionItemDao().getItems(50).associate { it.productId to it.quantity })
+        assertEquals(listOf(50L to 2, 50L to 4), adds)
+        assertTrue(db.pendingOperationDao().getUnfinished().isEmpty())
+    }
+
+    @Test fun anOfflineListThatGotItsServerId_isNotClosedOrEmptiedByItsOldId() = runBlocking {
+        db.sessionDao().deleteById(10)
+        val local = repo().getOrCreateActiveSession(null)
+        repo().addOrIncrementItem(local.id, 7, 2)
+        val remote = api(
+            createSession = { Response.success(sessionDto(50, requireNotNull(it.client_uuid))) },
+            addWithSession = { id, r -> Response.success(dto(r.quantity).copy(session_id = id)) },
+        )
+        worker(remote).syncPendingOperations()
+
+        assertTrue(runCatching { repo().completeSessionWriteThrough(local.id) }.isFailure)
+        assertTrue(runCatching { repo().clearSession(local.id) }.isFailure)
+
+        assertEquals(true, db.sessionDao().getById(50)?.isActive)
+        assertEquals(2, db.sessionItemDao().getItem(50, 7)?.quantity)
+        assertTrue(db.pendingOperationDao().getUnfinished().isEmpty())
+    }
+
+    @Test fun aPhraseFinishedAfterSignOut_goesToTheListOfWhoSaidIt() = runBlocking {
+        db.sessionDao().deleteById(10)
+        db.productDao().insert(ProductEntity(8, "Second product", 1))
+        var signedIn: Long? = 1
+        val list = SessionRepository(
+            db.sessionDao(), db.sessionItemDao(), Outbox.None,
+            PendingOperationRepository(db.pendingOperationDao()) { signedIn }, SessionTransaction.room(db),
+        ) { signedIn }
+        withContext(EditAccount(1)) {
+            signedIn = 2
+            val session = list.getOrCreateActiveSession(null)
+            list.addOrIncrementItem(session.id, 7)
+            list.addOrIncrementItem(session.id, 8)
+        }
+        assertNull(db.sessionDao().getActiveSession(2, null))
+        assertEquals(2, db.sessionItemDao().getItems(db.sessionDao().getActiveSession(1, null)!!.id).size)
+        assertEquals(3, db.pendingOperationDao().getUnfinishedForUser(1).size)
+        assertTrue(db.pendingOperationDao().getUnfinishedForUser(2).isEmpty())
+    }
+
+    @Test fun theOpenListIsReloaded_beforeItsProductsAreSent() = runBlocking {
+        db.sessionDao().deleteById(10)
+        val local = repo().getOrCreateActiveSession(null)
+        repo().addOrIncrementItem(local.id, 7, 2)
+        val reloads = AtomicInteger()
+        var reloadsBeforeTheAdd = 0
+        val listening = launch(start = CoroutineStart.UNDISPATCHED, context = Dispatchers.Unconfined) {
+            SessionEvents.refreshRequests.collect { reloads.incrementAndGet() }
+        }
+        worker(api(
+            createSession = { Response.success(sessionDto(50, requireNotNull(it.client_uuid))) },
+            addWithSession = { id, r ->
+                reloadsBeforeTheAdd = reloads.get()
+                Response.success(dto(r.quantity).copy(session_id = id))
+            },
+        )).syncPendingOperations()
+        listening.cancel()
+        assertEquals(1, reloadsBeforeTheAdd)
+    }
+
+    @Test fun anEditStillWaitingAtSignOut_isKeptForItsAccount() = runBlocking {
+        var signedIn: Long? = 1
+        val list = SessionRepository(
+            db.sessionDao(), db.sessionItemDao(), Outbox.None,
+            PendingOperationRepository(db.pendingOperationDao()) { signedIn }, SessionTransaction.room(db),
+        ) { signedIn }
+        SessionWriteCoordinator.mutex.lock()
+        coroutineScope {
+            launch(start = CoroutineStart.UNDISPATCHED) { list.addOrIncrementItem(10, 7, 3) }
+            signedIn = 2
+            SessionWriteCoordinator.mutex.unlock()
+        }
+        assertEquals("WAITING", db.pendingOperationDao().getUnfinishedForUser(1).single().status)
+        assertTrue(db.pendingOperationDao().getUnfinishedForUser(2).isEmpty())
+    }
+
     @Test fun queuedAddThenDelete_usesServerId_withoutResurrectingLocalRow() = runBlocking {
         queuedAdd()
-        repo(api()).deleteItem(db.sessionItemDao().getItem(10, 7)!!.id)
+        repo().deleteItem(10, 7)
         val calls = AtomicInteger()
         assertTrue(worker(api(delete = { id ->
             calls.incrementAndGet()
@@ -364,7 +613,7 @@ class SessionSyncRecoveryTest {
 
     @Test fun backoff_preventsLaterOperationOvertakingHead() = runBlocking {
         queuedAdd()
-        repo(api()).addOrIncrementItem(10, 7, 1)
+        repo().addOrIncrementItem(10, 7, 1)
         val head = db.pendingOperationDao().getUnfinished().first()
         db.pendingOperationDao().markAsFailed(head.id, error = "offline", scheduledFor = 200)
         val service = SyncService(
@@ -396,7 +645,7 @@ class SessionSyncRecoveryTest {
             }
             entered.await()
             val server = api(add = { onServer = dto(3, 6); Response.success(onServer) })
-            repo(server).addOrIncrementItem(10, 7, 1)
+            db.sending(server) { edits.addOrIncrementItem(10, 7, 1) }
             release.complete(Unit)
             assertTrue(snapshot.await())
         }
@@ -406,7 +655,7 @@ class SessionSyncRecoveryTest {
 
     @Test fun editQueuedDuringASnapshotRequest_isKept() = runBlocking {
         assertFalse(SessionSnapshotStore(db).refresh(10) {
-            repo(api(add = { error(503) })).addOrIncrementItem(10, 7, 4)
+            repo().addOrIncrementItem(10, 7, 4)
             Response.success(listOf(dto(2)))
         })
         assertEquals(4, db.sessionItemDao().getItem(10, 7)!!.quantity)
@@ -449,7 +698,7 @@ class SessionSyncRecoveryTest {
                 throw IOException("Reply lost")
             }
         }
-        repo(remote).clearSession(10)
+        db.sending(remote) { edits.clearSession(10) }
         assertNull(db.sessionItemDao().getItem(10, 7))
         assertEquals(Long.MAX_VALUE, db.pendingOperationDao().getUnfinished().single().scheduledFor)
         worker(remote).syncPendingOperations()
@@ -506,7 +755,7 @@ class SessionSyncRecoveryTest {
         )
         db.sessionItemDao().insert(SessionItemEntity(id = 900, sessionId = 42, productId = 7, quantity = 5, version = 2))
 
-        val localRepository = repo(api())
+        val localRepository = repo()
         val local = localRepository.getOrCreateActiveSession(teamId = 9)
         assertTrue(local.id < 0)
         localRepository.addOrIncrementItem(local.id, 7, 3)

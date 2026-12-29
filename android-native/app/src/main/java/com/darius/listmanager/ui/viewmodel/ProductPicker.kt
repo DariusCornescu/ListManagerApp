@@ -88,7 +88,7 @@ class ProductPicker(
 
     /** Adds to the current list. A product already there gets a higher quantity. */
     fun add(product: PickerProduct, quantity: Int) {
-        scope.launch {
+        scope.launchEdit {
             try {
                 val id = checkNotNull(sessionId()) { "No active list" }
                 addToList(id, product.id, quantity)

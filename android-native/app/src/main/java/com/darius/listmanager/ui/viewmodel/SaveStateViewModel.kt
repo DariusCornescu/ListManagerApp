@@ -8,6 +8,7 @@ import com.darius.listmanager.data.local.entity.PendingOperationEntity
 import com.darius.listmanager.data.model.OperationData
 import com.darius.listmanager.data.repository.AuthState
 import com.darius.listmanager.data.repository.PendingOperationRepository
+import com.darius.listmanager.data.repository.SessionWriteCoordinator
 import com.darius.listmanager.network.RetrofitClient
 import com.darius.listmanager.sync.ReviewOutcome
 import com.darius.listmanager.sync.SaveState
@@ -95,6 +96,7 @@ class SaveStateViewModel(application: Application) : AndroidViewModel(applicatio
             database.pendingOperationDao().clearBackoffForUser(
                 AuthState.userId.value ?: PendingOperationRepository.GUEST_ACCOUNT_ID
             )
+            SessionWriteCoordinator.outbox.requestSend()
             SyncWorker.scheduleImmediateSync(getApplication())
         }
     }

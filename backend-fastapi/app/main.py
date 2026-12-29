@@ -9,7 +9,9 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from .auth import resolve_token_user
+from .body_limit import BodyLimitMiddleware
 from .config import parse_cors_origins, settings
+from .error_handlers import add_error_handlers
 from .limiting import limiter
 from .logging_setup import configure_logging
 from .routers import admin, alias_suggestions, auth, catalog, crashes, inventory, match_metrics, presence, sessions, speech, stats, teams
@@ -41,6 +43,9 @@ app = FastAPI(
 )
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+add_error_handlers(app)
+# Added before CORS, so its refusals carry CORS headers too.
+app.add_middleware(BodyLimitMiddleware)
 # Bearer tokens only, no cookies, so credentials stay off.
 app.add_middleware(
     CORSMiddleware,

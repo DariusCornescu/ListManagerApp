@@ -126,6 +126,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             settings.continuousDictation.collect { continuous ->
+                speechRepository.stopsAfterSilence = !continuous
                 _uiState.value = _uiState.value.copy(continuousDictation = continuous)
             }
         }
@@ -167,6 +168,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    /** The Stop button: what was said until now is still added. */
+    fun finishListening() { speechRepository.finishListening() }
+
+    /** The screen went away: the phrase being said is dropped. */
     fun stopListening() { speechRepository.stopListening() }
 
     /** Turned off while listening, it stops after the phrase being said. */
@@ -174,7 +179,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     @VisibleForTesting
     internal fun processSpokenText(spokenText: String, alternatives: List<String> = emptyList()) {
-        viewModelScope.launch {
+        // Read now: matching takes seconds, and the workspace may be switched meanwhile.
+        val teamId = workspaceManager.currentWorkspace.value.teamIdOrNull
+        viewModelScope.launchEdit {
             _uiState.value = _uiState.value.copy(isProcessing = true)
 
             try {
@@ -187,9 +194,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 // N-best alternatives sharpen matching on single-product utterances.
                 val results = resolveSpokenProductUseCase.resolveMultiple(spokenText, alternatives)
 
-                val session = sessionRepository.getOrCreateActiveSession(
-                    workspaceManager.currentWorkspace.value.teamIdOrNull
-                )
+                val session = sessionRepository.getOrCreateActiveSession(teamId)
 
                 var added = 0
                 var review = 0
@@ -296,7 +301,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             canUndoLastAdded = false,
             sessionAddedCount = (_uiState.value.sessionAddedCount - 1).coerceAtLeast(0),
         )
-        viewModelScope.launch {
+        viewModelScope.launchEdit {
             try {
                 undoAddUseCase.execute(last.sessionId, last.productId, last.quantity)
                 // Only an add voice made by itself says anything about the matching.
@@ -311,7 +316,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun pickSuggestion(candidate: RankedProduct) {
         val prompt = _uiState.value.suggestionPrompt ?: return
         _uiState.value = _uiState.value.copy(suggestionPrompt = null)
-        viewModelScope.launch {
+        viewModelScope.launchEdit {
             try {
                 addProductUseCase.execute(prompt.sessionId, candidate.product.id, prompt.quantity)
                 needsReviewRepository.deleteById(prompt.reviewId)

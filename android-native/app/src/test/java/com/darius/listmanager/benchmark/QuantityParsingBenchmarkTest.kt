@@ -84,6 +84,11 @@ class QuantityParsingBenchmarkTest {
         InventoryCase("ouă douăzeci 1 leu", "ouă", 20.0, 100),
         // "nouă" also means "new", so a trailing one must stay in the name.
         InventoryCase("pâine nouă", "pâine nouă", null, null),
+        // Units after the quantity, and sizes that belong to the name.
+        InventoryCase("lapte 2 litri 5 lei", "lapte", 2.0, 500),
+        InventoryCase("lapte 1 litru 5 4 lei", "lapte 1 litru", 5.0, 400),
+        InventoryCase("suc 500 ml 10 4 lei", "suc 500 ml", 10.0, 400),
+        InventoryCase("lapte 2 4 lei și 50 de bani", "lapte", 2.0, 450),
     )
 
     @Test fun reportsParseAccuracy() {

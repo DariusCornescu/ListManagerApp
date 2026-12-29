@@ -22,6 +22,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import retrofit2.Response
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.UnknownHostException
 
 data class SyncStatus( val isSyncing: Boolean = false, val pendingCount: Int = 0, val failedCount: Int = 0, val lastSyncTime: Long? = null, val lastError: String? = null, val currentOperation: String? = null )
 
@@ -33,7 +36,7 @@ class SyncService(
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val operationJson = Json { ignoreUnknownKeys = true }
-    private val inventorySender by lazy { InventoryOperationSender(database, api) }
+    private var inventorySender = InventoryOperationSender(database, api, currentUserId)
 
     private val pendingOperationRepo = PendingOperationRepository(
         database.pendingOperationDao(),
@@ -130,29 +133,45 @@ class SyncService(
 
     // ===== PENDING OPERATIONS SYNC (Upload to Server) =====
 
-    suspend fun syncPendingOperations(): SyncResult = withContext(Dispatchers.IO) {
-        SessionWriteCoordinator.mutex.withLock {
-            try { syncPendingOperationsLocked() } finally {
+    /**
+     * Sends the queue in order, including what is added to it meanwhile. Edits can be saved
+     * during a request: only the send lock is held for it.
+     *
+     * [skipBackoff]: someone is using the app now, so don't wait out an earlier failure, and
+     * don't add to it.
+     * [refreshWhenDone]: pull the server's rows afterwards. Without it, that happens only if a
+     * refresh was refused because of these edits.
+     */
+    suspend fun syncPendingOperations(
+        skipBackoff: Boolean = false,
+        refreshWhenDone: Boolean = true,
+    ): SyncResult = withContext(Dispatchers.IO) {
+        SessionWriteCoordinator.sendLock.withLock {
+            try { sendQueue(skipBackoff, refreshWhenDone) } finally {
                 _syncStatus.value = _syncStatus.value.copy(isSyncing = false, currentOperation = null)
             }
         }
     }
 
-    private suspend fun syncPendingOperationsLocked(): SyncResult {
+    private suspend fun sendQueue(skipBackoff: Boolean, refreshWhenDone: Boolean): SyncResult {
         _syncStatus.value = _syncStatus.value.copy(isSyncing = true, lastError = null)
-        if (currentUserId() == null) {
-            return SyncResult.Error("Sign in to resume synchronization", retryable = true)
-        }
+        inventorySender = InventoryOperationSender(database, api, currentUserId)
         try {
+            var refresh = refreshWhenDone
             // Global FIFO is conservative: do not overtake a delayed or rejected edit.
-            // The shared process lock excludes other workers and foreground writes.
-            for (queued in pendingOperationRepo.getUnfinished()) {
-                val operation = database.pendingOperationDao().getById(queued.id) ?: continue
-                if (operation.status == "COMPLETED") continue
+            while (true) {
+                if (currentUserId() == null) {
+                    return SyncResult.Error("Sign in to resume synchronization", retryable = true)
+                }
+                val operation = SessionWriteCoordinator.mutex.withLock {
+                    pendingOperationRepo.getUnfinished().firstOrNull().also {
+                        if (it == null && SessionWriteCoordinator.takeRefusedRefresh()) refresh = true
+                    }
+                } ?: break
                 if (operation.scheduledFor == Long.MAX_VALUE) {
                     return SyncResult.Error(operation.lastError ?: "Needs review", retryable = false)
                 }
-                if (operation.status != "IN_PROGRESS" && operation.scheduledFor > now()) {
+                if (!skipBackoff && operation.status != "IN_PROGRESS" && operation.scheduledFor > now()) {
                     return SyncResult.Error("Waiting for retry", retryable = true)
                 }
                 if (operation.status == "IN_PROGRESS" && !safeToRecover(operation)) {
@@ -163,7 +182,7 @@ class SyncService(
                 when (val result = processOperation(operation)) {
                     is SyncResult.Success -> pendingOperationRepo.markAsCompleted(operation.id)
                     is SyncResult.Error -> {
-                        if (result.retryable) pendingOperationRepo.markAsFailed(operation.id, result.message)
+                        if (result.retryable) pendingOperationRepo.markAsFailed(operation.id, result.message, backOff = !skipBackoff)
                         else pendingOperationRepo.holdForReview(operation.id, result.message)
                         _syncStatus.value = _syncStatus.value.copy(lastError = result.message)
                         return result
@@ -178,8 +197,10 @@ class SyncService(
             }
             pendingOperationRepo.deleteOldCompleted()
             _syncStatus.value = _syncStatus.value.copy(lastSyncTime = now())
-            com.darius.listmanager.data.workspace.SessionEvents.requestRefresh()
-            com.darius.listmanager.data.workspace.InventoryEvents.requestRefresh()
+            if (refresh) {
+                com.darius.listmanager.data.workspace.SessionEvents.requestRefresh()
+                com.darius.listmanager.data.workspace.InventoryEvents.requestRefresh()
+            }
             return SyncResult.Success()
         } catch (e: CancellationException) {
             throw e // Durable IN_PROGRESS is recovered by the next lock holder.
@@ -221,10 +242,10 @@ class SyncService(
 
     private suspend fun processOperation(queuedOperation: PendingOperationEntity): SyncResult {
         try {
-            // Promotion can rewrite operations already captured by the outer
-            // FIFO snapshot, so always reload the latest durable payload.
-            val operation = pendingOperationRepo.prepareForReplay(queuedOperation)
-            pendingOperationRepo.markAsInProgress(operation.id)
+            val operation = SessionWriteCoordinator.mutex.withLock {
+                pendingOperationRepo.prepareForReplay(queuedOperation)
+                    .also { pendingOperationRepo.markAsInProgress(it.id) }
+            }
 
             return when (val data = operationJson.decodeFromString<OperationData>(operation.operationData)) {
                 is OperationData.CreateDistributor -> created({ api.createDistributor(DistributorCreate(distributor_name = data.distributorName)) }) { it.id }
@@ -303,7 +324,7 @@ class SyncService(
     ): SyncResult? {
         if (!response.isSuccessful) return null
         val dto = response.body() ?: return SyncResult.Error("Empty acknowledgement", retryable = true)
-        SessionAcknowledgement(database).apply(operation, dto)
+        SessionWriteCoordinator.mutex.withLock { SessionAcknowledgement(database).apply(operation, dto) }
         return SyncResult.Success()
     }
 
@@ -324,13 +345,17 @@ class SyncService(
         if (response.isSuccessful && dto != null) {
             val owner = operation.userId
                 ?: return SyncResult.Error("Session owner is missing", retryable = false)
-            SessionPromotion(database).apply(
-                localSessionId = data.localSessionId,
-                accountUserId = owner,
-                dto = dto,
-                requestedClientUuid = data.clientUuid,
-                createOperationId = operation.id,
-            )
+            SessionWriteCoordinator.mutex.withLock {
+                SessionPromotion(database).apply(
+                    localSessionId = data.localSessionId,
+                    accountUserId = owner,
+                    dto = dto,
+                    requestedClientUuid = data.clientUuid,
+                    createOperationId = operation.id,
+                )
+            }
+            // The open list moved to another id. Sending its products can take a while.
+            com.darius.listmanager.data.workspace.SessionEvents.requestRefresh()
             SyncResult.Success(resourceId = dto.id)
         } else if (response.isSuccessful) {
             SyncResult.Error("Empty acknowledgement", retryable = true)
@@ -367,7 +392,14 @@ class SyncService(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            SyncResult.Error("Clear outcome unknown; review server state", retryable = false)
+            // Without a connection the request never left the phone. A suppressed error means that
+            // this was a second try, and the first one may have arrived.
+            val neverConnected = e is UnknownHostException || e is ConnectException || e is NoRouteToHostException
+            if (neverConnected && e.suppressed.isEmpty()) {
+                SyncResult.Error("No connection", retryable = true)
+            } else {
+                SyncResult.Error("Clear outcome unknown; review server state", retryable = false)
+            }
         }
     }
 }

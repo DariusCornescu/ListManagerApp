@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..auth import get_current_user
@@ -115,7 +116,14 @@ def delete_team(
     if team is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team not found")
     db.delete(team)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Team still has lists or invites",
+        )
     return {"message": "Team deleted", "id": team_id}
 
 
@@ -185,7 +193,15 @@ def accept_invite(
     )
     db.add(membership)
     invite.accepted_at = _now()
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # The same person accepted twice at once.
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Already a member of this team",
+        )
     db.refresh(membership)
     return membership
 

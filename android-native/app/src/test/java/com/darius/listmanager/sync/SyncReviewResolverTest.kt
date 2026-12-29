@@ -6,6 +6,7 @@ import com.darius.listmanager.data.local.entity.DistributorEntity
 import com.darius.listmanager.data.local.entity.ProductEntity
 import com.darius.listmanager.data.local.entity.SessionEntity
 import com.darius.listmanager.data.local.entity.SessionItemEntity
+import com.darius.listmanager.data.repository.Outbox
 import com.darius.listmanager.data.repository.PendingOperationRepository
 import com.darius.listmanager.data.repository.SessionRepository
 import com.darius.listmanager.data.repository.SessionTransaction
@@ -109,27 +110,16 @@ class SyncReviewResolverTest {
         return SyncReviewResolver(db, api) { sync.syncPendingOperations() }
     }
 
-    private fun repository(api: ListManagerApi) = SessionRepository(
-        db.sessionDao(), db.sessionItemDao(), api,
+    /** Edits wait in the queue until a test sends them. */
+    private fun repository() = SessionRepository(
+        db.sessionDao(), db.sessionItemDao(), Outbox.None,
         PendingOperationRepository(db.pendingOperationDao()), SessionTransaction.room(db),
         currentUserId = { 0L },
     )
 
-    private fun offlineApi(): ListManagerApi {
-        val unused = Proxy.newProxyInstance(
-            ListManagerApi::class.java.classLoader, arrayOf(ListManagerApi::class.java),
-        ) { _, _, _ -> throw IOException("offline") } as ListManagerApi
-        return object : ListManagerApi by unused {
-            override suspend fun updateSessionItem(itemId: Long, request: UpdateItemRequest): Response<GlobalSessionItemDTO> =
-                throw IOException("offline")
-            override suspend fun addSessionItem(sessionId: Long, request: AddItemRequest): Response<GlobalSessionItemDTO> =
-                throw IOException("offline")
-        }
-    }
-
     /** Edit offline against version 1, while the server has moved on, then hit the 409. */
     private suspend fun heldConflict(server: FakeServer, localQuantity: Int = 7): Long {
-        repository(offlineApi()).setItemQuantity(SESSION_ID, PRODUCT_ID, localQuantity)
+        repository().setItemQuantity(SESSION_ID, PRODUCT_ID, localQuantity)
         service(server.api).syncPendingOperations()
         return db.pendingOperationDao().getUnfinished().single().id
     }
@@ -223,7 +213,7 @@ class SyncReviewResolverTest {
     @Test fun resolvingOneConflict_unblocksTheRestOfTheQueue() = runBlocking {
         val server = FakeServer(quantity = 4, version = 3)
         val id = heldConflict(server)
-        repository(offlineApi()).addOrIncrementItem(SESSION_ID, OTHER_PRODUCT_ID, 2)
+        repository().addOrIncrementItem(SESSION_ID, OTHER_PRODUCT_ID, 2)
 
         // Blocked behind the conflict.
         service(server.api).syncPendingOperations()
@@ -252,8 +242,8 @@ class SyncReviewResolverTest {
     @Test fun discard_dropsLaterEditsOfThatItem_butNotOtherWork() = runBlocking {
         val server = FakeServer(quantity = 4, version = 3)
         val id = heldConflict(server)
-        repository(offlineApi()).setItemQuantity(SESSION_ID, PRODUCT_ID, 9)
-        repository(offlineApi()).addOrIncrementItem(SESSION_ID, OTHER_PRODUCT_ID, 2)
+        repository().setItemQuantity(SESSION_ID, PRODUCT_ID, 9)
+        repository().addOrIncrementItem(SESSION_ID, OTHER_PRODUCT_ID, 2)
         assertEquals(3, db.pendingOperationDao().getUnfinished().size)
 
         resolver(server.api).discard(id)
@@ -265,7 +255,7 @@ class SyncReviewResolverTest {
 
     @Test fun retry_releasesARejectedOperation() = runBlocking {
         val server = FakeServer()
-        repository(offlineApi()).addOrIncrementItem(SESSION_ID, OTHER_PRODUCT_ID, 2)
+        repository().addOrIncrementItem(SESSION_ID, OTHER_PRODUCT_ID, 2)
         val op = db.pendingOperationDao().getUnfinished().single()
         PendingOperationRepository(db.pendingOperationDao()) { 0L }.holdForReview(op.id, "Server returned 400")
 

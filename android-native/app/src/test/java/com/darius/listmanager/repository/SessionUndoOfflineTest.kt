@@ -6,11 +6,11 @@ import com.darius.listmanager.data.local.entity.DistributorEntity
 import com.darius.listmanager.data.local.entity.ProductEntity
 import com.darius.listmanager.data.local.entity.SessionEntity
 import com.darius.listmanager.data.model.OperationData
+import com.darius.listmanager.data.repository.Outbox
 import com.darius.listmanager.data.repository.PendingOperationRepository
 import com.darius.listmanager.data.repository.SessionRepository
 import com.darius.listmanager.data.repository.SessionTransaction
 import com.darius.listmanager.data.usecase.UndoAddUseCase
-import com.darius.listmanager.network.ListManagerApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.After
@@ -24,8 +24,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.SQLiteMode
-import java.io.IOException
-import java.lang.reflect.Proxy
 
 /** Undo on a real Room database with no connection. Every step must wait in the queue, in order. */
 @RunWith(RobolectricTestRunner::class)
@@ -36,10 +34,6 @@ class SessionUndoOfflineTest {
     private lateinit var pending: PendingOperationRepository
     private lateinit var repository: SessionRepository
 
-    private val offlineApi = Proxy.newProxyInstance(
-        ListManagerApi::class.java.classLoader, arrayOf(ListManagerApi::class.java)
-    ) { _, _, _ -> throw IOException("No connection") } as ListManagerApi
-
     @Before fun setup() = runBlocking {
         database = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), AppDatabase::class.java)
             .allowMainThreadQueries()
@@ -49,7 +43,7 @@ class SessionUndoOfflineTest {
         database.sessionDao().insert(SessionEntity(id = 10))
         pending = PendingOperationRepository(database.pendingOperationDao())
         repository = SessionRepository(
-            database.sessionDao(), database.sessionItemDao(), offlineApi, pending, SessionTransaction.room(database),
+            database.sessionDao(), database.sessionItemDao(), Outbox.None, pending, SessionTransaction.room(database),
         )
     }
 
@@ -80,8 +74,7 @@ class SessionUndoOfflineTest {
 
     @Test fun undoingAnAdd_afterTheProductWasDeleted_changesNothing() = runBlocking {
         repository.addOrIncrementItem(10, 7, 2)
-        val item = database.sessionItemDao().getItem(10, 7)!!
-        repository.deleteItem(item.id)
+        repository.deleteItem(10, 7)
         val before = queuedKinds()
 
         UndoAddUseCase(repository).execute(10, 7, 2)
@@ -91,8 +84,7 @@ class SessionUndoOfflineTest {
 
     @Test fun undoingADelete_putsTheQuantityBack() = runBlocking {
         repository.addOrIncrementItem(10, 7, 3)
-        val item = database.sessionItemDao().getItem(10, 7)!!
-        repository.deleteItem(item.id)
+        repository.deleteItem(10, 7)
         assertNull(database.sessionItemDao().getItem(10, 7))
 
         repository.addOrIncrementItem(10, 7, 3)
