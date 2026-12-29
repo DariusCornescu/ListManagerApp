@@ -39,6 +39,9 @@ Newest entries on top.
 
 **Next**
 - Use this version on one phone in the shop, on a weak signal, before it goes to the others.
+- #75 (smaller release build) is up to date with this version: the release APK is 5.4 MB and
+  `android-native/tools/check_release_shrink.py` finds no problems. Try that APK on a phone before
+  merging. One phone test can cover both.
 
 ---
 
@@ -154,7 +157,7 @@ One branch per pull request, each on top of the one before.
 
 ## 2026-12-26 - Matching: ask instead of adding the wrong product
 
-One branch per pull request, each on top of the one before.
+One branch per pull request, each on top of the one before. All are merged (#91, #92, #94, #95).
 
 **Changed**
 - `test/pipeline-accuracy-gate`: `PipelineAccuracyTest` grades dictation from the phrase to the
@@ -189,7 +192,9 @@ versions and is not the accuracy of real dictation. Details are in `docs/VOICE-B
 
 **Next**
 - Try it on a phone in the shop, and record about 100 phrases with the product that was meant.
-- #75 (smaller release build) still has rules for ONNX and must be updated after this.
+- #75 (smaller release build) no longer has rules for ONNX. With ONNX gone, R8 takes the release
+  APK from 17.0 MB to 5.3 MB, and `android-native/tools/check_release_shrink.py` finds no problems.
+  Try that APK on a phone before merging.
 
 **Open questions**
 - Whether to pass catalog words to the Android recognizer (`EXTRA_BIASING_STRINGS`, Android 13+).
