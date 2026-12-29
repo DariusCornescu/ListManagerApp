@@ -64,6 +64,16 @@ def _identity_of(user: models.User, db: Session) -> Optional[models.UserIdentity
     )
 
 
+def confirm_google_account(user: models.User, id_token: Optional[str], db: Session) -> None:
+    """For an account without a password: its connected Google account says who is asking."""
+    if id_token is None:
+        raise _refuse(400, "google_confirmation_required", "Confirm with the connected Google account")
+    identity = _verified(id_token)
+    linked = _identity_of(user, db)
+    if linked is None or linked.subject != identity.subject:
+        raise _refuse(400, "wrong_google_account", "This Google account does not open this login")
+
+
 def _link(user: models.User, identity: GoogleIdentity, db: Session, request: Request) -> None:
     db.add(models.UserIdentity(
         user_id=user.id, provider=PROVIDER, subject=identity.subject, email=identity.email

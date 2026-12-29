@@ -122,6 +122,10 @@ class UserLogin(BaseModel):
 class UserUpdate(BaseModel):
     email: Optional[EmailStr] = Field(default=None, max_length=100)
     password: Optional[str] = None
+    # One of the two is needed to change the email or the password: the current password, or,
+    # for an account made with Google, a token from the connected Google account.
+    current_password: Optional[str] = None
+    google_id_token: Optional[str] = None
     # Profile: a missing field is left alone, a blank one clears the value.
     full_name: Optional[str] = Field(default=None, max_length=100)
     company: Optional[str] = Field(default=None, max_length=100)

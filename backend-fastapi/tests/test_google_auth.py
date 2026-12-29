@@ -362,10 +362,45 @@ def test_google_can_be_disconnected_only_after_setting_a_password(client, db_ses
     refused = client.delete("/api/auth/me/google", headers=headers)
     assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "password_required")
 
-    client.put("/api/auth/me", json={"password": "new-password"}, headers=headers)
+    change = {"password": "new-password", "google_id_token": make_token()}
+    assert client.put("/api/auth/me", json=change, headers=headers).status_code == 200
     login = client.post(
         "/api/auth/login", json={"username": "ana.pop", "password": "new-password"}
     )
     assert login.status_code == 200
     gone = client.delete("/api/auth/me/google", headers=bearer(login))
     assert (gone.status_code, gone.json()["linked"]) == (200, False)
+
+
+# ===== Changing an account that has no password =====
+
+@pytest.mark.parametrize("proof, code", [
+    ({}, "google_confirmation_required"),
+    ({"current_password": "anything"}, "google_confirmation_required"),
+    ({"google_id_token": "not-a-token"}, "invalid_google_token"),
+    ({"google_id_token": {"sub": "g-2"}}, "wrong_google_account"),
+])
+def test_an_account_without_a_password_is_changed_only_with_its_google_account(
+    client, db_session, proof, code
+):
+    headers = bearer(sign_in(client))
+    if isinstance(proof.get("google_id_token"), dict):
+        proof = {"google_id_token": make_token(**proof["google_id_token"])}
+
+    for change in ({"password": "new-password"}, {"email": "other@example.com"}):
+        response = client.put("/api/auth/me", json={**change, **proof}, headers=headers)
+        assert (response.status_code, response.json()["detail"]["code"]) == (400, code)
+
+    user = db_session.query(User).one()
+    assert (user.email, user.hashed_password) == ("ana.pop@example.com", UNUSABLE_PASSWORD)
+
+
+def test_an_account_with_a_password_is_not_changed_with_google_alone(
+    client, auth_headers, sample_user
+):
+    assert link(client, auth_headers).status_code == 200
+
+    change = {"password": "new-password", "google_id_token": make_token()}
+    response = client.put("/api/auth/me", json=change, headers=auth_headers)
+
+    assert response.json()["detail"]["code"] == "current_password_required"

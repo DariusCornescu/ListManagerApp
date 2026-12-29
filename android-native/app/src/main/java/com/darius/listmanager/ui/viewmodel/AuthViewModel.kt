@@ -16,6 +16,7 @@ import com.darius.listmanager.network.PasswordChange
 import com.darius.listmanager.network.RefreshTokenRequest
 import com.darius.listmanager.network.RetrofitClient
 import com.darius.listmanager.network.UpdateUserRequest
+import com.darius.listmanager.network.errorCode
 import com.darius.listmanager.sync.SyncService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,7 +45,7 @@ data class AuthUiState(
     val profileMessage: String? = null
 )
 
-/** What the profile form holds; the password travels separately and is never stored. */
+/** What the profile form holds; passwords travel separately and are never stored. */
 data class ProfileInput(
     val email: String,
     val fullName: String,
@@ -52,13 +53,42 @@ data class ProfileInput(
     val address: String,
 ) {
     /** A blank profile field is sent so the server clears it; a blank email or password means no change. */
-    fun toRequest(newPassword: String) = UpdateUserRequest(
-        email = email.trim().ifBlank { null },
-        password = newPassword.ifBlank { null },
-        full_name = fullName.trim(),
-        company = company.trim(),
-        address = address.trim(),
-    )
+    fun toRequest(newPassword: String, currentPassword: String = "", googleIdToken: String? = null) =
+        UpdateUserRequest(
+            email = email.trim().ifBlank { null },
+            password = newPassword.ifBlank { null },
+            full_name = fullName.trim(),
+            company = company.trim(),
+            address = address.trim(),
+            current_password = currentPassword.ifEmpty { null },
+            google_id_token = googleIdToken,
+        )
+
+    /**
+     * Whether saving these over [saved] changes who can open the account: the server then wants
+     * the current password, or Google's confirmation for an account without one.
+     */
+    fun changesAccess(saved: ProfileInput, newPassword: String): Boolean {
+        val newEmail = email.trim()
+        return newPassword.isNotBlank() ||
+            (newEmail.isNotEmpty() && !newEmail.equals(saved.email.trim(), ignoreCase = true))
+    }
+}
+
+/** What to tell the user when the server does not save the profile. */
+internal fun profileRefusal(code: String?, status: Int): String = when (code) {
+    "current_password_required" -> "Scrie parola actuală."
+    "wrong_password" -> "Parola actuală e greșită."
+    "google_confirmation_required" -> "Confirmă cu contul tău Google."
+    "wrong_google_account" -> "Alege contul Google conectat la acest cont."
+    "invalid_google_token" -> "Google nu a confirmat contul. Încearcă din nou."
+    "google_unavailable" -> "Google nu răspunde acum. Încearcă din nou."
+    else -> when (status) {
+        400, 422 -> "Date invalide"
+        401, 403 -> "Sesiune expirată"
+        429 -> "Prea multe încercări. Așteaptă un minut."
+        else -> "Eroare la actualizare ($status)"
+    }
 }
 
 class AuthViewModel(application: Application) : AndroidViewModel(application) {
@@ -359,11 +389,16 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         AuthState.isLoggedIn.value && (AuthState.userId.value ?: userId) == userId
 
     /** Updates the current account. A blank [newPassword] leaves the password unchanged. */
-    fun updateProfile(input: ProfileInput, newPassword: String) {
+    fun updateProfile(
+        input: ProfileInput,
+        newPassword: String,
+        currentPassword: String = "",
+        googleIdToken: String? = null,
+    ) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSavingProfile = true, profileMessage = null)
             try {
-                val request = input.toRequest(newPassword)
+                val request = input.toRequest(newPassword, currentPassword, googleIdToken)
                 val response = if (request.password == null) {
                     RetrofitClient.api.updateCurrentUser(request)
                 } else {
@@ -391,11 +426,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     Log.d(TAG, "Profile updated for ${user.username}")
                 } else {
-                    val msg = when (response.code()) {
-                        400, 422 -> "Date invalide"
-                        401, 403 -> "Sesiune expirată"
-                        else -> "Eroare la actualizare (${response.code()})"
-                    }
+                    val msg = profileRefusal(errorCode(response.errorBody()?.string()), response.code())
                     _uiState.value = _uiState.value.copy(isSavingProfile = false, profileMessage = msg)
                     Log.e(TAG, "updateProfile failed: ${response.code()}")
                 }
