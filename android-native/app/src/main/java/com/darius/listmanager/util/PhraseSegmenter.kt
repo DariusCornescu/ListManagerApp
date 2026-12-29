@@ -61,25 +61,56 @@ object PhraseSegmenter {
 
     private fun isAmount(token: String): Boolean = AMOUNT_TOKEN.matches(token) || isDimension(token)
 
+    /** How the counts of a phrase follow their products: not at all, or with or without a unit. */
+    private enum class CountsFollow { NO, WITH_UNIT, BARE }
+
+    /**
+     * "pâine 2 lapte 3": a phrase that opens with a product and closes with a count has each
+     * count after its product. One that opens with a count has them before.
+     */
+    private fun countsFollow(tokens: List<String>): CountsFollow {
+        val words = tokens.map(TextNorm::normalize)
+        fun isPolite(word: String) = word in fillerTokens && word !in packagingTokens
+        val from = words.indexOfFirst { !isPolite(it) }
+        val to = words.indexOfLast { !isPolite(it) }
+        if (from < 0 || from == to || SpokenQuantity.isQuantityToken(words[from])) return CountsFollow.NO
+        return when {
+            words[to] in countedTokens && SpokenQuantity.isQuantityToken(words[to - 1]) -> CountsFollow.WITH_UNIT
+            words[to].toIntOrNull()?.let { it > 0 } == true ||
+                SpokenQuantity.unambiguousNumberWords(listOf(words[to])) != null -> CountsFollow.BARE
+            else -> CountsFollow.NO
+        }
+    }
+
     /** [number] tokens of a count, out of [used] with its unit. A [measure] is not a count. */
     private class CountAfter(val number: Int, val used: Int, val measure: Boolean)
 
     /**
      * A count said after its product: "2" in "pâine 2 și lapte 3", "10 bucăți" in "ouă 10
-     * bucăți", or the measure "5 kg" in "adeziv 5 kg". Null unless the phrase ends or something
-     * separates it there, because in "pâine 2 lapte" the count belongs to the milk.
+     * bucăți", or the measure "5 kg" in "adeziv 5 kg". Unless the counts of the whole phrase
+     * [follow] their products, it is null when nothing ends or separates the phrase there,
+     * because in "pâine 2 cutii lapte" the count belongs to the milk.
      */
-    private fun countAfterProduct(tokens: List<String>, at: Int, product: Part?): CountAfter? {
+    private fun countAfterProduct(tokens: List<String>, at: Int, product: Part?, follow: CountsFollow): CountAfter? {
         if (product == null || SpokenQuantity.hasExplicitPrefix(product.text)) return null
         val rest = tokens.subList(at, tokens.size)
+        // A package after "o" or "nouă" leaves no doubt that they count.
+        val packageFollows = follow == CountsFollow.WITH_UNIT &&
+            rest.getOrNull(1)?.let { TextNorm.normalize(it) in countedTokens } == true
         val used = if (rest.first().toIntOrNull()?.let { it > 0 } == true) {
             1
         } else {
-            SpokenQuantity.unambiguousNumberWords(rest.map(TextNorm::normalize))?.second ?: return null
+            SpokenQuantity.unambiguousNumberWords(rest.map(TextNorm::normalize))?.second
+                ?: if (packageFollows && SpokenQuantity.isQuantityToken(rest.first())) 1 else return null
         }
         fun endsAt(index: Int) = index >= rest.size || TextNorm.normalize(rest[index]) in boundaryTokens
         return when {
             endsAt(used) -> CountAfter(used, used, measure = false)
+            follow == CountsFollow.WITH_UNIT && TextNorm.normalize(rest[used]) in countedTokens ->
+                CountAfter(used, used + 1, measure = false)
+            follow != CountsFollow.NO && TextNorm.normalize(rest[used]) in UNIT_TOKENS ->
+                CountAfter(used + 1, used + 1, measure = true)
+            follow == CountsFollow.BARE -> CountAfter(used, used, measure = false)
             !endsAt(used + 1) -> null
             TextNorm.normalize(rest[used]) in countedTokens -> CountAfter(used, used + 1, measure = false)
             TextNorm.normalize(rest[used]) in UNIT_TOKENS -> CountAfter(used + 1, used + 1, measure = true)
@@ -105,8 +136,10 @@ object PhraseSegmenter {
         maxWindow: Int = 4,
         strays: (window: String, word: String, rest: String) -> Boolean = { _, _, _ -> false },
         isOneProduct: (window: String) -> Boolean = { false },
+        namesAPack: (window: String, count: String) -> Boolean = { _, _ -> false },
         scoreOf: (String) -> Double
-    ): List<String> = parts(text, threshold, maxWindow, strays, isOneProduct, scoreOf).map { it.text }
+    ): List<String> =
+        parts(text, threshold, maxWindow, strays, isOneProduct, namesAPack, scoreOf).map { it.text }
 
     /**
      * Greedily segment [text]. At each position, evaluate windows of 1..[maxWindow]
@@ -122,6 +155,8 @@ object PhraseSegmenter {
      * ("perie sârmă săpun vase" must not take "sârmă" into "săpun vase"), at the end when the
      * word starts a product of its own ("cui" in "roată 26x175 cui 3x35").
      *
+     * [namesAPack] tells that the window's product has that count of pieces in its own name.
+     *
      * [isOneProduct] tells that a single product has all the words of a window. Such a window
      * is not cut, even when its first word alone scores higher because it is some product's
      * alias: "surub metric cap" is not "surub" and something else.
@@ -135,6 +170,7 @@ object PhraseSegmenter {
         maxWindow: Int = 4,
         strays: (window: String, word: String, rest: String) -> Boolean = { _, _, _ -> false },
         isOneProduct: (window: String) -> Boolean = { false },
+        namesAPack: (window: String, count: String) -> Boolean = { _, _ -> false },
         scoreOf: (String) -> Double
     ): List<Part> {
         val tokens = tokenize(text)
@@ -159,6 +195,25 @@ object PhraseSegmenter {
         }
         var quantityPrefix: String? = null
         var i = 0
+        val follow = countsFollow(tokens)
+
+        /**
+         * How many of the [len] words at [from] name the product, without a count the window
+         * took in: "pensule 4 bucăți" is four, unless the product is sold as "4 buc". A bare
+         * number stays, since it may as well be a size: "wd 40".
+         */
+        fun nameLength(from: Int, len: Int): Int {
+            if (follow != CountsFollow.WITH_UNIT) return len
+            val at = (from + 1 until from + len).firstOrNull { at ->
+                SpokenQuantity.isQuantityToken(tokens[at]) &&
+                    tokens.getOrNull(at + 1)?.let { TextNorm.normalize(it) in countedTokens } == true
+            } ?: return len
+            val window = tokens.subList(from, from + len).joinToString(" ")
+            // With more of the name after the package, the count is inside the name.
+            val closes = at + 2 >= from + len
+            val inTheName = if (closes) namesAPack(window, tokens[at]) else isOneProduct(window)
+            return if (inTheName) len else at - from
+        }
 
         fun isJoiner(at: Int) = TextNorm.normalize(tokens[at]) in boundaryTokens
         fun isFiller(at: Int) = TextNorm.normalize(tokens[at]) in fillerTokens
@@ -190,12 +245,21 @@ object PhraseSegmenter {
                 }
                 continue
             }
-            val countAfter = if (quantityPrefix == null && leftover.isEmpty()) {
-                countAfterProduct(tokens, i, segments.lastOrNull()?.takeIf { !separated && it.matched })
+            // Words no product was found for keep their own count when counts follow.
+            val unmatched = leftover.takeIf { follow != CountsFollow.NO && it.isNotEmpty() }
+                ?.let { Part(it.joinToString(" "), matched = false, continues = !separated) }
+            val countAfter = if (quantityPrefix == null && (leftover.isEmpty() || unmatched != null)) {
+                val product = unmatched
+                    ?: segments.lastOrNull()?.takeIf { !separated && (it.matched || follow != CountsFollow.NO) }
+                countAfterProduct(tokens, i, product, follow)
             } else {
                 null
             }
             if (countAfter != null) {
+                if (unmatched != null) {
+                    add(unmatched.text, matched = false)
+                    leftover.clear()
+                }
                 val said = tokens.subList(i, i + countAfter.number).joinToString(" ")
                 if (countAfter.measure) {
                     // To be compared with the product's own.
@@ -249,6 +313,7 @@ object PhraseSegmenter {
                     !SpokenQuantity.isQuantityToken(tokens[i + len - 1]) &&
                         (i until i + len).none(::isJoiner) && isOneProduct(tokens.subList(i, i + len).joinToString(" "))
                 } ?: bestLen
+                bestLen = nameLength(i, bestLen)
             }
             fun window(from: Int, len: Int) = tokens.subList(from, from + len).joinToString(" ")
             // A word that only rides along in front of a better match belongs with the

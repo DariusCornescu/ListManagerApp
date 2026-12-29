@@ -417,6 +417,59 @@ class PhraseSegmenterTest {
     }
 
     @Test
+    fun countsSaidAfterEachProductStayWithTheirProduct() {
+        val scores = mapOf("pâine" to 1.3, "lapte" to 1.3, "cuie" to 1.3)
+        fun cut(text: String) = PhraseSegmenter.segment(text, threshold = 0.62) { scores[it] ?: 0.0 }
+
+        assertEquals(listOf("2 pâine", "3 lapte"), cut("pâine 2 bucăți lapte 3 bucăți"))
+        assertEquals(listOf("2 pâine", "3 lapte", "4 cuie"), cut("pâine 2 lapte 3 cuie 4"))
+        assertEquals(listOf("2 pâine", "3 lapte"), cut("mai pune pâine două cutii lapte trei cutii te rog").map {
+            it.replace("două", "2").replace("trei", "3")
+        })
+        // A product the catalog lacks keeps its own count too.
+        assertEquals(listOf("2 dibluri", "3 lapte"), cut("dibluri 2 bucăți lapte 3 bucăți"))
+        // A count that opens the phrase means counts come first.
+        assertEquals(listOf("2 pâine", "3 lapte"), cut("2 pâine 3 lapte"))
+    }
+
+    @Test
+    fun aNumberThatMayBeASizeOrAMeasureIsNotTakenForACount() {
+        val scores = mapOf("wd 40" to 1.2, "wd" to 1.0, "adeziv" to 1.3, "lapte" to 1.3)
+        fun cut(text: String) = PhraseSegmenter.segment(text, threshold = 0.62) { scores[it] ?: 0.0 }
+
+        // The number closes the phrase, but the matcher reads it as part of the name.
+        assertEquals(listOf("wd 40"), cut("wd 40"))
+        assertEquals(listOf("adeziv", "5 kg", "2 lapte"), cut("adeziv 5 kg lapte 2"))
+        assertEquals(listOf("adeziv", "5 kg", "2 lapte"), cut("adeziv 5 kg și lapte 2"))
+    }
+
+    @Test
+    fun countsInWordsFollowTheirProductsToo() {
+        val scores = mapOf("pâine" to 1.3, "lapte" to 1.3)
+        fun cut(text: String) = PhraseSegmenter.segment(text, threshold = 0.62) { scores[it] ?: 0.0 }
+
+        assertEquals(listOf("două pâine", "trei lapte"), cut("pâine două lapte trei"))
+        // "o" and "nouă" are counts when a package follows them.
+        assertEquals(listOf("o pâine", "2 lapte"), cut("pâine o bucată lapte 2 bucăți"))
+        assertEquals(listOf("nouă pâine", "2 lapte"), cut("pâine nouă bucăți lapte 2 bucăți"))
+    }
+
+    @Test
+    fun aCountIsNotReadAsPartOfAName() {
+        // The matcher scores the name with the count as high as without it.
+        val scores = mapOf("pensule" to 1.0, "pensule 4 bucăți" to 1.1)
+        fun cut(text: String, soldAs: String?) = PhraseSegmenter.segment(
+            text,
+            threshold = 0.62,
+            isOneProduct = { true },
+            namesAPack = { _, count -> count == soldAs },
+        ) { scores[it] ?: 0.0 }
+
+        assertEquals(listOf("4 pensule"), cut("pensule 4 bucăți", soldAs = null))
+        assertEquals(listOf("pensule 4 bucăți"), cut("pensule 4 bucăți", soldAs = "4"))
+    }
+
+    @Test
     fun wordsAfterDeDescribeWhatIsBeforeThem() {
         val scores = mapOf("lapte" to 1.3, "migdale" to 1.3, "mere" to 1.3, "cuie" to 1.3, "pâine" to 1.3)
         fun cut(text: String) = PhraseSegmenter.segment(text, threshold = 0.62) { scores[it] ?: 0.0 }
