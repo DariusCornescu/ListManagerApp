@@ -130,6 +130,18 @@ class LocalCatalogPipelineTest {
             run("inventorySaid", said.map { it to it.text() }, pipeline::inventory)
             run("inventoryOtherSize", otherSize, pipeline::inventory)
 
+            // One product with its count after it, the most common way to get a count wrong.
+            val singles = said.map { it to 2 + random.nextInt(11) }
+            for ((set, unit) in listOf("oneThenCountUnit" to " bucăți", "oneThenCount" to "")) {
+                val missed = singles.mapNotNull { (spoken, count) ->
+                    val phrase = "${spoken.text()} $count$unit"
+                    val read = pipeline.quantities(phrase)
+                    "$phrase\tread $read".takeIf { read != listOf(count) }
+                }
+                println("VOICE_PIPELINE_LOCAL set=$set phrases=${singles.size} quantityRight=${singles.size - missed.size}")
+                File(report, "$set.tsv").writeText(missed.joinToString("\n"))
+            }
+
             val lists = List(LISTS) { List(2 + random.nextInt(2)) { sayable.random(random) } }
             for ((set, separator) in listOf("lists" to " și ", "listsInOneBreath" to " ")) {
                 var parts = 0
@@ -157,6 +169,62 @@ class LocalCatalogPipelineTest {
                     lines += "${heard.size}/${items.size}\t$phrase"
                 }
                 println("VOICE_PIPELINE_LOCAL set=$set phrases=$LISTS cutRight=$cut said=$parts found=$found wrong=$wrong")
+                File(report, "$set.tsv").writeText(lines.joinToString("\n"))
+            }
+
+            // The same lists the way they are more likely said: counted, with extra words
+            // around them, and with letters the recognizer got wrong.
+            val counts = lists.map { items -> items.map { 2 + random.nextInt(11) } }
+            val garbled = lists.map { items ->
+                items.map { item -> item.text(words = item.words.map { word -> garble(word, random) }) }
+            }
+            val styles = linkedMapOf<String, (Int) -> String>(
+                "countFirst" to { at ->
+                    lists[at].indices.joinToString(" ") { "${counts[at][it]} ${lists[at][it].text()}" }
+                },
+                "countLast" to { at ->
+                    lists[at].indices.joinToString(" ") { "${lists[at][it].text()} ${counts[at][it]} bucăți" }
+                },
+                "countLastBare" to { at ->
+                    lists[at].indices.joinToString(" ") { "${lists[at][it].text()} ${counts[at][it]}" }
+                },
+                "natural" to { at ->
+                    "mai pune " + lists[at].joinToString(" și încă ") { it.text() } + " te rog"
+                },
+                "noisyJoined" to { at -> garbled[at].joinToString(" și ") },
+                "noisyOneBreath" to { at -> garbled[at].joinToString(" ") },
+            )
+            for ((set, style) in styles) {
+                val phrases = lists.indices.map(style)
+                val answers = inParallel(phrases, pipeline::list)
+                val counted = set.startsWith("count")
+                var said = 0
+                var found = 0
+                var cut = 0
+                var wrong = 0
+                var quantitiesRight = 0
+                val lines = mutableListOf<String>()
+                lists.forEachIndexed { at, items ->
+                    val heard = answers[at]
+                    val reached = heard.flatMap {
+                        when (it) {
+                            is Heard.Added -> listOf(it.productId)
+                            is Heard.Asked -> it.productIds
+                            Heard.Unknown -> emptyList()
+                        }
+                    }.toSet()
+                    said += items.size
+                    found += items.count { it.product.id in reached }
+                    if (heard.size == items.size) cut++
+                    wrong += heard.filterIsInstance<Heard.Added>()
+                        .count { added -> items.none { fits(added.productId, it) } }
+                    val read = if (counted) pipeline.quantities(phrases[at]) else null
+                    if (read == counts[at]) quantitiesRight++
+                    lines += "${heard.size}/${items.size}\t${phrases[at]}" +
+                        if (read != null && read != counts[at]) "\tread $read, said ${counts[at]}" else ""
+                }
+                val quantities = if (counted) " allQuantitiesRight=$quantitiesRight" else ""
+                println("VOICE_PIPELINE_LOCAL set=$set phrases=$LISTS cutRight=$cut said=$said found=$found wrong=$wrong$quantities")
                 File(report, "$set.tsv").writeText(lines.joinToString("\n"))
             }
         }
