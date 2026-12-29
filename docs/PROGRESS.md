@@ -5,6 +5,19 @@ Newest entries on top.
 
 ---
 
+## 2026-12-30 - Phone: the recognizer gets the catalog's words
+
+**Changed** (`feat/voice-catalog-words`)
+- On Android 13 and newer, each phrase is recognized with the 500 most used words of the
+  product names and aliases as a hint. The words go to the phone's speech service, as the
+  audio already does.
+
+**Checked**
+- Unit tests for the word list and for the request made to the recognizer. Whether recognition
+  gets better is not known: it needs a real phone (`docs/VOICE-BENCHMARK.md`).
+
+---
+
 ## 2026-12-30 - Phone: a count said after its product
 
 **Changed** (`fix/spoken-counts`)

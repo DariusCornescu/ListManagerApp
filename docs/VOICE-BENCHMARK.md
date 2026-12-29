@@ -304,9 +304,12 @@ Lists without counts are cut as before. With one letter wrong in half of the lon
 kind of mistake a recognizer makes, 142 of 208 products in lists are still found, against 190
 without mistakes: recognition loses more than cutting does.
 
-**Not measured:** whether a list of the catalog's words helps recognition
-(`EXTRA_BIASING_STRINGS`). The emulator's recognizer has no Romanian pack, and it returned no
-text for synthesized audio passed as a file, in Romanian or English. It needs a real phone.
+**Not measured:** whether a list of the catalog's words helps recognition. On Android 13 and
+newer the app passes the recognizer the 500 most used words of the product names and aliases
+(`EXTRA_BIASING_STRINGS`), which a recognizer may ignore. The emulator's recognizer has no
+Romanian pack, and it returned no text for synthesized audio passed as a file, in Romanian or
+English. To compare on a phone, say the same twenty products with brand names before and after
+installing the build, and write down what the screen shows as heard.
 
 **Tried and not kept:** finding products without the catalog search (FTS). Ranking the whole
 catalog instead gave the same accuracy: of the 300 misheard phrases it found one more product and

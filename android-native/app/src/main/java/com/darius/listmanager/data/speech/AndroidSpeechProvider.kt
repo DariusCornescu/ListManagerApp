@@ -2,6 +2,7 @@ package com.darius.listmanager.data.speech
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -32,6 +33,7 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
     @Volatile
     private var endOfSpeechAt: Long? = null
     override var stopsAfterSilence = false
+    override var expectedWords: List<String> = emptyList()
 
     private var retryCount = 0
     private var silences = 0
@@ -134,7 +136,7 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
         initializeSpeechRecognizer(generation)
         try {
             if (!sessionGate.isCurrent(generation)) return
-            speechRecognizer?.startListening(recognizerIntent)
+            speechRecognizer?.startListening(intentWithExpectedWords())
             recognizing = true
             _speechState.value = SpeechState.Listening
         } catch (e: Exception) {
@@ -142,6 +144,17 @@ class AndroidSpeechProvider(private val context: Context) : SpeechRepository {
             if (sessionGate.stopIfCurrent(generation)) {
                 _speechState.value = SpeechState.Error("Recunoașterea vocală nu a pornit. Încearcă din nou.")
             }
+        }
+    }
+
+    /** Read anew for each phrase, since the catalog can change while listening. */
+    private fun intentWithExpectedWords(): Intent {
+        val words = expectedWords
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && words.isNotEmpty()) {
+            Intent(recognizerIntent)
+                .putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(words))
+        } else {
+            recognizerIntent
         }
     }
 

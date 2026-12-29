@@ -24,12 +24,15 @@ import com.darius.listmanager.network.RetrofitClient
 import com.darius.listmanager.util.InventoryLineParser
 import com.darius.listmanager.util.InventoryMath
 import com.darius.listmanager.util.ParsedInventoryLine
+import com.darius.listmanager.util.SpokenWords
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 data class InventoryUiState(
@@ -65,6 +68,7 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         speechRepository.stopsAfterSilence = !_uiState.value.continuous
+        expectCatalogWords()
         viewModelScope.launch {
             inventoryRepository.adoptLegacyRows()
             refreshFromServer()
@@ -128,8 +132,21 @@ class InventoryViewModel(application: Application) : AndroidViewModel(applicatio
 
     // ==================== Speech ====================
 
+    /** The catalog's words for the recognizer. The first phrase does not wait for them. */
+    private fun expectCatalogWords() {
+        viewModelScope.launch {
+            try {
+                val products = productRepository.getAllLocal()
+                speechRepository.expectedWords = withContext(Dispatchers.Default) { SpokenWords.from(products) }
+            } catch (e: Exception) {
+                Log.w("InventoryViewModel", "Could not read the catalog's words", e)
+            }
+        }
+    }
+
     fun startListening() {
         _uiState.value = _uiState.value.copy(message = null)
+        expectCatalogWords()
         speechRepository.startListening()
     }
 
