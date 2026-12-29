@@ -39,6 +39,9 @@ Newest entries on top.
 
 **Next**
 - Use this version on one phone in the shop, on a weak signal, before it goes to the others.
+- #75 (smaller release build) is up to date with this version: the release APK is 5.4 MB and
+  `android-native/tools/check_release_shrink.py` finds no problems. Try that APK on a phone before
+  merging. One phone test can cover both.
 
 ---
 
