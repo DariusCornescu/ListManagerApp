@@ -93,7 +93,7 @@ fun AccountScreen(
         choosingAccount = true
         scope.launch {
             when (val token = GoogleCredentials.requestIdToken(context)) {
-                is GoogleToken.Received -> googleViewModel.askPassword(token.idToken)
+                is GoogleToken.Received -> googleViewModel.askPassword(token)
                 is GoogleToken.Unavailable -> googleViewModel.showMessage(token.message)
                 GoogleToken.Cancelled -> Unit
             }
@@ -199,10 +199,10 @@ fun AccountScreen(
         )
     }
 
-    if (google.tokenAwaitingPassword != null) {
+    google.tokenAwaitingPassword?.let { token ->
         GooglePasswordSheet(
-            title = "Confirmă cu parola",
-            message = "Scrie parola contului tău ca să conectezi Google.",
+            googleEmail = token.email,
+            fromLogin = false,
             busy = google.busy,
             error = google.passwordError,
             onConfirm = googleViewModel::connect,

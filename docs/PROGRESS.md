@@ -5,6 +5,27 @@ Newest entries on top.
 
 ---
 
+## 2027-01-02 - Android identifies the password needed to connect Google
+
+- The sign-in and profile sheets show the selected Google address and ask for the
+  ListManager password. They warn against entering a Google password.
+- Submitting clears the password field. A wrong password keeps the selected Google account
+  for another try. The error names ListManager and clears when the person starts typing.
+- The server still checks the password before connecting an existing account. The address
+  shown on the phone is for display only.
+
+**Checked**
+- All 21 Android tests for Google sign-in passed, including the password retry on the
+  sign-in sheet and linking from the profile.
+- The 56 Google authentication tests passed on the server. With a local test account, a
+  retry using the same Google token and the correct password connected the original account.
+  The next Google sign-in needed no password.
+
+**Next**
+- Check the signed Android release with a real Google account on a phone.
+
+---
+
 ## 2026-12-30 - Server: no default admin password, test tools out of production
 
 **Changed** (`sec/default-admin`)

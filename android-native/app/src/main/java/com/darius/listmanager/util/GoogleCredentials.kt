@@ -16,7 +16,8 @@ import kotlinx.coroutines.CancellationException
 
 /** What came out of Google's account picker. */
 sealed interface GoogleToken {
-    data class Received(val idToken: String) : GoogleToken
+    /** The address is for display only. The server verifies the token to identify the account. */
+    class Received(val idToken: String, val email: String) : GoogleToken
 
     /** The user closed the picker; nothing to say about it. */
     data object Cancelled : GoogleToken
@@ -39,7 +40,8 @@ object GoogleCredentials {
         if (credential is CustomCredential &&
             credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
         ) {
-            GoogleToken.Received(GoogleIdTokenCredential.createFrom(credential.data).idToken)
+            val google = GoogleIdTokenCredential.createFrom(credential.data)
+            GoogleToken.Received(google.idToken, google.id)
         } else {
             Log.w(TAG, "Unexpected credential type: ${credential.type}")
             GoogleToken.Unavailable(FAILED)

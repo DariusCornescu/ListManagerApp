@@ -3,6 +3,7 @@ package com.darius.listmanager.ui.viewmodel
 import com.darius.listmanager.network.GoogleLinkDTO
 import com.darius.listmanager.network.GoogleLinkRequest
 import com.darius.listmanager.network.ListManagerApi
+import com.darius.listmanager.util.GoogleToken
 import kotlinx.coroutines.CompletableDeferred
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -22,6 +23,7 @@ class GoogleAccountViewModelTest {
 
     private val open = GoogleLinkDTO(available = true, linked = false, email = null, has_password = true)
     private val connected = open.copy(linked = true, email = "ion@example.com")
+    private val selected = GoogleToken.Received("token", "ion@example.com")
 
     private val sent = mutableListOf<GoogleLinkRequest>()
     private var answer: Response<GoogleLinkDTO> = Response.success(connected)
@@ -53,7 +55,7 @@ class GoogleAccountViewModelTest {
 
     @Test
     fun `connecting sends the Google token with the password`() {
-        model.askPassword("token")
+        model.askPassword(selected)
         model.connect("parola-mea")
 
         assertEquals(listOf(GoogleLinkRequest("token", "parola-mea")), sent)
@@ -65,18 +67,25 @@ class GoogleAccountViewModelTest {
     @Test
     fun `a wrong password keeps the sheet open for another try`() {
         answer = refusal("wrong_password", 403)
-        model.askPassword("token")
+        model.askPassword(selected)
         model.connect("gresita")
 
-        assertEquals("token", state.tokenAwaitingPassword)
-        assertEquals("Parolă incorectă.", state.passwordError)
+        assertEquals(selected, state.tokenAwaitingPassword)
+        assertEquals("Parola ListManager este incorectă.", state.passwordError)
         assertEquals(false, state.busy)
+
+        answer = Response.success(connected)
+        model.connect("parola-mea")
+        assertEquals(GoogleLinkRequest("token", "parola-mea"), sent.last())
+        assertNull(state.passwordError)
+        assertNull(state.tokenAwaitingPassword)
+        assertEquals(connected, state.link)
     }
 
     @Test
     fun `any other refusal closes the sheet and says why`() {
         answer = refusal("google_account_in_use", 409)
-        model.askPassword("token")
+        model.askPassword(selected)
         model.connect("parola-mea")
 
         assertNull(state.tokenAwaitingPassword)
@@ -86,13 +95,13 @@ class GoogleAccountViewModelTest {
     @Test
     fun `the sheet cannot be cancelled while the server answers`() {
         val answered = CompletableDeferred<Unit>().also { held = it }
-        model.askPassword("token")
+        model.askPassword(selected)
         model.connect("parola-mea")
 
         model.cancelPassword()
         model.connect("parola-mea")
 
-        assertEquals("token", state.tokenAwaitingPassword)
+        assertEquals(selected, state.tokenAwaitingPassword)
         assertEquals(1, sent.size)
         answered.complete(Unit)
         assertEquals(connected, state.link)

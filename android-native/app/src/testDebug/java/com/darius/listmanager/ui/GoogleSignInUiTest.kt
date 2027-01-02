@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -112,37 +113,49 @@ class GoogleSignInUiTest {
     }
 
     @Test
-    fun `the password is sent only once something is typed`() {
-        var sent: String? = null
+    fun `sign in names the selected address and asks for the ListManager password on retry`() {
+        val sent = mutableListOf<String>()
+        val error = mutableStateOf<String?>(null)
         show {
             GooglePasswordContent(
-                title = "Conectează contul existent",
-                message = "Există deja un cont cu acest email. Scrie parola lui o singură dată ca să-l legi de Google.",
+                googleEmail = "ion@example.com",
+                fromLogin = true,
                 busy = false,
-                error = "Parolă incorectă.",
-                onConfirm = { sent = it },
+                error = error.value,
+                onConfirm = { sent += it },
                 onDismiss = {},
             )
         }
-        rule.onNodeWithText("Parolă incorectă.").assertExists()
+        rule.onNodeWithText("cont ListManager cu adresa ion@example.com", substring = true).assertExists()
+        rule.onNodeWithText("Parola ListManager").assertExists()
+        rule.onNodeWithText("Nu introduce parola Google.").assertExists()
         rule.onNodeWithText("Conectează").assertIsNotEnabled()
 
-        rule.onNode(hasSetTextAction()).performTextInput("parola-mea")
+        rule.onNode(hasSetTextAction()).performTextInput("gresita")
+        rule.onNodeWithText("Conectează").performClick()
+        rule.runOnIdle { error.value = "Parola ListManager este incorectă." }
+        rule.onNodeWithText("Parola ListManager este incorectă.").assertExists()
+        rule.onNodeWithText("Conectează").assertIsNotEnabled()
         shoot("google-password")
+
+        rule.onNode(hasSetTextAction()).performTextInput("parola-mea")
+        rule.onNodeWithText("Parola ListManager este incorectă.").assertDoesNotExist()
         rule.onNodeWithText("Conectează").assertIsEnabled().performClick()
 
-        assertEquals("parola-mea", sent)
+        assertEquals(listOf("gresita", "parola-mea"), sent)
     }
 
     @Test
     fun `while the password is checked the sheet cannot be cancelled`() {
         show {
             GooglePasswordContent(
-                title = "Confirmă cu parola", message = "m", busy = true, error = null,
+                googleEmail = "alt@example.com", fromLogin = false, busy = true, error = null,
                 onConfirm = {}, onDismiss = {},
             )
         }
 
+        rule.onNodeWithText("alt@example.com", substring = true).assertExists()
+        rule.onNodeWithText("Parola ListManager").assertExists()
         rule.onNodeWithText("Anulează").assertIsNotEnabled()
     }
 

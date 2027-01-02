@@ -45,32 +45,46 @@ internal fun GoogleButton(text: String, onClick: () -> Unit, enabled: Boolean, m
 /** Asks for the password that lets Google be connected to an account. */
 @Composable
 internal fun GooglePasswordContent(
-    title: String,
-    message: String,
+    googleEmail: String,
+    fromLogin: Boolean,
     busy: Boolean,
     error: String?,
     onConfirm: (password: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var password by remember { mutableStateOf("") }
+    var password by remember(googleEmail) { mutableStateOf("") }
     fun submit() {
-        if (password.isNotBlank() && !busy) onConfirm(password)
+        if (password.isBlank() || busy) return
+        onConfirm(password)
+        password = ""
     }
 
     SheetBody(Modifier.verticalScroll(rememberScrollState())) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val title = if (fromLogin) "Conectează contul existent" else "Conectează Google"
+            val message = if (fromLogin) {
+                "Există deja un cont ListManager cu adresa $googleEmail. " +
+                    "Confirmă o singură dată cu parola pe care o folosești în ListManager."
+            } else {
+                "Confirmă cu parola contului tău ListManager ca să poți intra și cu $googleEmail."
+            }
             Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
             Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (error != null) StatusBanner(error, tone = BannerTone.Error)
+            if (error != null && password.isEmpty()) StatusBanner(error, tone = BannerTone.Error)
             AppTextField(
                 value = password,
                 onValueChange = { password = it },
-                label = "Parolă",
+                label = "Parola ListManager",
                 enabled = !busy,
                 isPassword = true,
                 keyboardType = KeyboardType.Password,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
+            )
+            Text(
+                "Nu introduce parola Google.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 AppPrimaryButton(
@@ -89,8 +103,8 @@ internal fun GooglePasswordContent(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun GooglePasswordSheet(
-    title: String,
-    message: String,
+    googleEmail: String,
+    fromLogin: Boolean,
     busy: Boolean,
     error: String?,
     onConfirm: (password: String) -> Unit,
@@ -107,7 +121,7 @@ internal fun GooglePasswordSheet(
         ),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        GooglePasswordContent(title, message, busy, error, onConfirm, onDismiss)
+        GooglePasswordContent(googleEmail, fromLogin, busy, error, onConfirm, onDismiss)
     }
 }
 
