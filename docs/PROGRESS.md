@@ -5,6 +5,16 @@ Newest entries on top.
 
 ---
 
+## 2027-01-02 - Android shows the full name on the account screen
+
+- "Contul meu" has the person's full name as its heading and avatar letter. It falls back to
+  the username when the account has no name. Accounts made with Google get a username from the
+  email address, so the heading used to look like an email.
+- The username moved to its own row under "Date personale", because signing in with a password
+  still needs it.
+
+---
+
 ## 2027-01-02 - Android identifies the password needed to connect Google
 
 - The sign-in and profile sheets show the selected Google address and ask for the
