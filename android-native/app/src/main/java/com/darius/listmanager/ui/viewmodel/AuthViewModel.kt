@@ -12,6 +12,7 @@ import com.darius.listmanager.network.GoogleOutcome
 import com.darius.listmanager.network.GoogleSignInRequest
 import com.darius.listmanager.network.googleCall
 import com.darius.listmanager.util.GoogleCredentials
+import com.darius.listmanager.util.GoogleToken
 import com.darius.listmanager.network.PasswordChange
 import com.darius.listmanager.network.RefreshTokenRequest
 import com.darius.listmanager.network.RetrofitClient
@@ -37,8 +38,8 @@ data class AuthUiState(
     val role: String? = null,
     val error: String? = null,
     val registrationSuccess: Boolean = false,
-    /** A Google ID token waiting for the password of the account that has its email. */
-    val googleTokenAwaitingPassword: String? = null,
+    /** Keep the selected address with its token through a password retry. */
+    val googleTokenAwaitingPassword: GoogleToken.Received? = null,
     // ===== Profile (Task 6) =====
     val isProfileLoading: Boolean = false,
     val isSavingProfile: Boolean = false,
@@ -209,11 +210,11 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** [password] is given on the second try, to connect the account that has this email. */
-    fun loginWithGoogle(idToken: String, password: String? = null) {
+    fun loginWithGoogle(token: GoogleToken.Received, password: String? = null) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, registrationSuccess = false)
             val outcome = googleCall {
-                RetrofitClient.api.signInWithGoogle(GoogleSignInRequest(idToken, password))
+                RetrofitClient.api.signInWithGoogle(GoogleSignInRequest(token.idToken, password))
             }
             when (outcome) {
                 is GoogleOutcome.Done -> outcome.value.let {
@@ -221,13 +222,13 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 GoogleOutcome.NeedsPassword -> _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    googleTokenAwaitingPassword = idToken,
+                    googleTokenAwaitingPassword = token,
                 )
                 is GoogleOutcome.Refused -> _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     error = outcome.message,
                     // A mistyped password is tried again with the same Google account.
-                    googleTokenAwaitingPassword = idToken.takeIf { outcome.code == "wrong_password" },
+                    googleTokenAwaitingPassword = token.takeIf { outcome.code == "wrong_password" },
                 )
             }
         }

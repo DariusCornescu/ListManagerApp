@@ -8,6 +8,7 @@ import com.darius.listmanager.network.GoogleOutcome
 import com.darius.listmanager.network.ListManagerApi
 import com.darius.listmanager.network.RetrofitClient
 import com.darius.listmanager.network.googleCall
+import com.darius.listmanager.util.GoogleToken
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,8 +19,8 @@ data class GoogleAccountState(
     /** Unknown until the server answers, and on a server without Google sign-in. */
     val link: GoogleLinkDTO? = null,
     val busy: Boolean = false,
-    /** A Google ID token waiting for the account's password before it is connected. */
-    val tokenAwaitingPassword: String? = null,
+    /** The Google account selected for linking, kept until the password is confirmed. */
+    val tokenAwaitingPassword: GoogleToken.Received? = null,
     /** Shown where the password is typed. */
     val passwordError: String? = null,
     /** Shown once on the account screen. */
@@ -42,8 +43,8 @@ class GoogleAccountViewModel(
         }
     }
 
-    fun askPassword(idToken: String) {
-        _state.update { it.copy(tokenAwaitingPassword = idToken, passwordError = null) }
+    fun askPassword(token: GoogleToken.Received) {
+        _state.update { it.copy(tokenAwaitingPassword = token, passwordError = null) }
     }
 
     fun cancelPassword() {
@@ -52,7 +53,7 @@ class GoogleAccountViewModel(
     }
 
     fun connect(password: String) {
-        val idToken = _state.value.tokenAwaitingPassword ?: return
+        val idToken = _state.value.tokenAwaitingPassword?.idToken ?: return
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, passwordError = null) }
         viewModelScope.launch {

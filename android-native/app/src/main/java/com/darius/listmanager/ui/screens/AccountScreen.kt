@@ -93,7 +93,7 @@ fun AccountScreen(
         choosingAccount = true
         scope.launch {
             when (val token = GoogleCredentials.requestIdToken(context)) {
-                is GoogleToken.Received -> googleViewModel.askPassword(token.idToken)
+                is GoogleToken.Received -> googleViewModel.askPassword(token)
                 is GoogleToken.Unavailable -> googleViewModel.showMessage(token.message)
                 GoogleToken.Cancelled -> Unit
             }
@@ -199,10 +199,10 @@ fun AccountScreen(
         )
     }
 
-    if (google.tokenAwaitingPassword != null) {
+    google.tokenAwaitingPassword?.let { token ->
         GooglePasswordSheet(
-            title = "Confirmă cu parola",
-            message = "Scrie parola contului tău ca să conectezi Google.",
+            googleEmail = token.email,
+            fromLogin = false,
             busy = google.busy,
             error = google.passwordError,
             onConfirm = googleViewModel::connect,
@@ -247,6 +247,10 @@ internal fun roleLabel(role: String?): String = when (role) {
     else -> "—"
 }
 
+/** The person's name, or the username on accounts that have none. */
+internal fun accountTitle(fullName: String?, username: String?): String =
+    fullName?.trim()?.ifEmpty { null } ?: username ?: "Utilizator"
+
 @Composable
 internal fun AccountContent(
     username: String?,
@@ -263,6 +267,7 @@ internal fun AccountContent(
     googleSection: @Composable () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
+    val title = accountTitle(fullName, username)
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -282,7 +287,7 @@ internal fun AccountContent(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
-                        (username?.firstOrNull() ?: 'U').uppercase(),
+                        title.take(1).uppercase(),
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.ExtraBold,
                     )
@@ -290,7 +295,7 @@ internal fun AccountContent(
             }
             Column {
                 Text(
-                    username ?: "Utilizator",
+                    title,
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.ExtraBold,
                 )
@@ -304,6 +309,8 @@ internal fun AccountContent(
         AccountHeading("Date personale")
         Surface(color = scheme.surface, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                AccountInfoRow("Nume de utilizator", username)
+                HorizontalDivider(color = scheme.surfaceVariant)
                 AccountInfoRow("Email", email)
                 HorizontalDivider(color = scheme.surfaceVariant)
                 AccountInfoRow("Nume complet", fullName)

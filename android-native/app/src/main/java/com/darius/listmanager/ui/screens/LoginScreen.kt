@@ -67,7 +67,7 @@ fun LoginScreen(
         viewModel.clearError()
         scope.launch {
             when (val token = GoogleCredentials.requestIdToken(context)) {
-                is GoogleToken.Received -> viewModel.loginWithGoogle(token.idToken)
+                is GoogleToken.Received -> viewModel.loginWithGoogle(token)
                 is GoogleToken.Unavailable -> viewModel.showError(token.message)
                 GoogleToken.Cancelled -> Unit
             }
@@ -111,8 +111,8 @@ fun LoginScreen(
 
     if (awaitingToken != null) {
         GooglePasswordSheet(
-            title = "Conectează contul existent",
-            message = "Există deja un cont cu acest email. Scrie parola lui o singură dată ca să-l legi de Google.",
+            googleEmail = awaitingToken.email,
+            fromLogin = true,
             busy = uiState.isLoading,
             error = uiState.error,
             onConfirm = { viewModel.loginWithGoogle(awaitingToken, it) },

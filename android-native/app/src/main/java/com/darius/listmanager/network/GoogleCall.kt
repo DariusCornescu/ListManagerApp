@@ -43,7 +43,7 @@ private fun refusalMessage(code: String?, status: Int): String = when (code) {
     "invalid_google_token" -> "Google nu a confirmat contul. Încearcă din nou."
     "google_not_configured" -> "Conectarea cu Google nu este încă disponibilă."
     "google_unavailable" -> "Google nu răspunde acum. Încearcă din nou."
-    "wrong_password" -> "Parolă incorectă."
+    "wrong_password" -> "Parola ListManager este incorectă."
     "inactive" -> "Contul este dezactivat."
     "other_google_account" -> "Contul este deja legat de alt cont Google."
     "google_account_in_use" -> "Acest cont Google deschide deja alt cont."

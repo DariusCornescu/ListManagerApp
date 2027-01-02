@@ -33,7 +33,7 @@ class GoogleCallTest {
     @Test
     fun `a refusal keeps the server's code and says why in Romanian`() {
         assertEquals(
-            GoogleOutcome.Refused("wrong_password", "Parolă incorectă."),
+            GoogleOutcome.Refused("wrong_password", "Parola ListManager este incorectă."),
             refused(403, detail("wrong_password")),
         )
         assertEquals(

@@ -23,6 +23,8 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -46,6 +48,7 @@ import com.darius.listmanager.ui.screens.TeamDetailFooter
 import com.darius.listmanager.ui.screens.TeamInputContent
 import com.darius.listmanager.ui.screens.TeamsContent
 import com.darius.listmanager.ui.screens.TeamsFooter
+import com.darius.listmanager.ui.screens.accountTitle
 import com.darius.listmanager.ui.screens.memberCountLabel
 import com.darius.listmanager.ui.screens.roleLabel
 import com.darius.listmanager.ui.screens.teamRoleLabel
@@ -129,11 +132,20 @@ class AccountAndTeamsUiTest {
     @Test fun account_showsProfile_withBlankFieldsAsADash() {
         rule.setContent { Account() }
 
-        rule.onNodeWithText("darius").assertExists()
+        // The name is the heading and its own row; the username only has a row.
+        rule.onAllNodesWithText("Ion Popescu").assertCountEquals(2)
+        rule.onAllNodesWithText("darius").assertCountEquals(1)
         rule.onNodeWithText("Administrator").assertExists()
         rule.onNodeWithText("Lista ta").assertExists()
         rule.onNodeWithText("-").assertExists()
         shoot("account-light")
+    }
+
+    @Test fun accountTitle_usesTheUsername_onlyWithoutAFullName() {
+        assertEquals("Ion Popescu", accountTitle(" Ion Popescu ", "darius"))
+        assertEquals("darius", accountTitle("  ", "darius"))
+        assertEquals("darius", accountTitle(null, "darius"))
+        assertEquals("Utilizator", accountTitle(null, null))
     }
 
     @Test fun workspace_opensOnTap_andPicksATeam() {
